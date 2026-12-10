@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 import ratelimit
-from auth import Principal, require_dashboard, require_principal
+from auth import Principal, has_dashboard_session, require_dashboard, require_principal
 from config import settings
 from database import get_db
 
@@ -90,7 +90,9 @@ def read_logs(level: str = "", q: str = "", limit: int = 300, _: Principal = Dep
 
 
 @router.get("/dashboard/logs", response_class=HTMLResponse)
-def logs_page(_: Principal = Depends(require_dashboard)) -> HTMLResponse:
+def logs_page(request: Request):
+    if not has_dashboard_session(request):
+        return RedirectResponse("/dashboard", status_code=status.HTTP_303_SEE_OTHER)
     return HTMLResponse((Path(__file__).parent.parent / "templates" / "logs.html").read_text(encoding="utf-8"))
 
 
