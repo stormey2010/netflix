@@ -16,6 +16,7 @@ class KeyWatcher : AccessibilityService() {
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
                 KeyEvent.KEYCODE_MEDIA_PLAY,
                 KeyEvent.KEYCODE_MEDIA_PAUSE -> return SessionMonitor.onRemoteKey(event.keyCode)
+                KeyEvent.KEYCODE_BACK -> return SessionMonitor.onBackKey()
             }
         }
         return false

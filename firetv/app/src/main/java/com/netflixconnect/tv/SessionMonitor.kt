@@ -197,7 +197,7 @@ object SessionMonitor {
                 .put("media_id", launchedWatchId)
                 .put("event_id", UUID.randomUUID().toString())
         )
-        if (willPause) TvOverlay.showPaused(null, currentTitle, pos) { resumeFromOverlay() }
+        if (willPause) showPausedIfWatching(null, currentTitle, pos) { resumeFromOverlay() }
         else TvOverlay.hideIf(TvOverlay.Mode.PAUSED)
         return false
     }
@@ -245,7 +245,7 @@ object SessionMonitor {
             .apply { launchedWatchId?.let { put("media_id", it) } }
             .put("event_id", UUID.randomUUID().toString())
         if (cmd != "seek") AppLog.d(TAG, "emit $cmd @ ${"%.1f".format(seconds)}")
-        if (cmd == "pause") TvOverlay.showPaused(null, currentTitle, (seconds * 1000).toLong()) { resumeFromOverlay() }
+        if (cmd == "pause") showPausedIfWatching(null, currentTitle, (seconds * 1000).toLong()) { resumeFromOverlay() }
         if (cmd == "play") TvOverlay.hideIf(TvOverlay.Mode.PAUSED)
         onLocalSync?.invoke(body)
     }
@@ -287,7 +287,7 @@ object SessionMonitor {
         when (cmd) {
             "pause" -> {
                 commandPause(source)
-                TvOverlay.showPaused(by, currentTitle, estimatedPosition()) { resumeFromOverlay() }
+                showPausedIfWatching(by, currentTitle, estimatedPosition()) { resumeFromOverlay() }
             }
             "play" -> {
                 TvOverlay.hideIf(TvOverlay.Mode.PAUSED)
@@ -399,7 +399,7 @@ object SessionMonitor {
                 if (id.isNotBlank()) enterLobby(id, event.optString("title").takeIf { it.isNotBlank() }, event.optString("source_user"))
             }
             "lobby_start" -> startFromLobby(event.optDouble("seconds", Double.NaN), event.optString("choice"))
-            "lobby_cancel" -> exitLobby()
+            "lobby_cancel" -> { exitLobby(); TvOverlay.hideIf(TvOverlay.Mode.PAUSED) }
         }
     }
 
@@ -435,12 +435,31 @@ object SessionMonitor {
     }
 
     /** Foreground app changed (from KeyWatcher). Leaving Netflix ends any waiting/pause screen. */
+    @Volatile private var fgPkg: String? = null
+
     fun onForegroundApp(pkg: String?) {
-        if (pkg == null || pkg == appCtx?.packageName || pkg == NetflixLauncher.NETFLIX) return
+        if (pkg == null || pkg == appCtx?.packageName) return
         val p = pkg.lowercase()
         if (p == "android" || "systemui" in p || "ime" in p || "keyboard" in p || "notification" in p || "volume" in p) return
+        fgPkg = pkg
+        if (pkg == NetflixLauncher.NETFLIX) return
         if (lobbyActive) { AppLog.i(TAG, "Left Netflix ($pkg) -> closing lobby"); closeLobbyFromTv() }
         if (TvOverlay.mode == TvOverlay.Mode.PAUSED) TvOverlay.hide()
+    }
+
+    /** Only show the pause screen while Netflix is actually on screen. */
+    private fun showPausedIfWatching(by: String?, title: String?, pos: Long?, onResume: () -> Unit) {
+        val fg = fgPkg
+        if (fg != null && fg != NetflixLauncher.NETFLIX) return
+        if (controller?.packageName != NetflixLauncher.NETFLIX || launchedWatchId == null) return
+        TvOverlay.showPaused(by, title, pos, onResume)
+    }
+
+    /** Back on the remote: closes our screens instead of reaching Netflix underneath. */
+    fun onBackKey(): Boolean {
+        if (lobbyActive) { closeLobbyFromTv(); return true }
+        if (TvOverlay.mode == TvOverlay.Mode.PAUSED) { TvOverlay.hide(); return true }
+        return false
     }
 
     private fun exitLobby() {

@@ -150,6 +150,8 @@ const ncLobby = {
   /** Leaving a title resets so the next one gets a lobby. */
   reset() {
     if (this.open) this.cancel();
+    // Left the title: tell the TV to drop any pause screen too.
+    else if (this.mediaId) this._send('lobby_cancel', 0);
     this.mediaId = null;
   },
 
