@@ -333,7 +333,7 @@ object SessionMonitor {
         if (!title.isNullOrBlank()) currentTitle = title
         val hostName = host?.takeIf { it.isNotBlank() } ?: partnerName()
         if (lobbyActive && lobbyMedia == mediaId) {
-            TvOverlay.showWaiting(hostName, currentTitle)
+            TvOverlay.showWaiting(hostName, currentTitle) { closeLobbyFromTv() }
             if (lobbyReady) sendLobbyReady()
             return
         }
@@ -344,7 +344,10 @@ object SessionMonitor {
         lobbyActive = true
         lobbyReady = false
         lobbyMedia = mediaId
-        TvOverlay.showWaiting(hostName, currentTitle)
+        TvOverlay.showWaiting(hostName, currentTitle) { closeLobbyFromTv() }
+        lobbyOpenedAt = SystemClock.elapsedRealtime()
+        main.removeCallbacks(lobbyTimeout)
+        main.postDelayed(lobbyTimeout, 15 * 60_000L)
         markLaunchedContent(mediaId)
         if (!onIt) NetflixLauncher.launchWatch(ctx, JSONObject().put("service", "netflix").put("watch_id", mediaId))
         AppLog.i(TAG, "Lobby for netflix:$mediaId (already open: $onIt)")
@@ -371,7 +374,7 @@ object SessionMonitor {
                         return
                     }
                 }
-                if (waited > 180_000) { AppLog.w(TAG, "Lobby: Netflix never got ready"); return }
+                if (waited > 180_000 && !lobbyReady) { AppLog.w(TAG, "Lobby: Netflix never got ready"); closeLobbyFromTv(); return }
                 main.postDelayed(this, 400)
             }
         }
@@ -414,7 +417,34 @@ object SessionMonitor {
         AppLog.i(TAG, "Lobby start: choice=$choice at ${seconds}s")
     }
 
+    private var lobbyOpenedAt = 0L
+    private val lobbyTimeout = Runnable { if (lobbyActive) { AppLog.i(TAG, "Lobby timed out"); closeLobbyFromTv() } }
+
+    /** TV side closed the waiting screen (Close/Back, left Netflix, timeout): tell the host too. */
+    fun closeLobbyFromTv() {
+        if (!lobbyActive) return
+        AppLog.i(TAG, "Lobby closed on TV")
+        val id = lobbyMedia
+        exitLobby()
+        onLocalSync?.invoke(
+            JSONObject().put("type", "sync").put("command", "lobby_cancel")
+                .put("seconds", (estimatedPosition() ?: 0L) / 1000.0)
+                .put("service", "netflix").apply { id?.let { put("media_id", it) } }
+                .put("event_id", UUID.randomUUID().toString())
+        )
+    }
+
+    /** Foreground app changed (from KeyWatcher). Leaving Netflix ends any waiting/pause screen. */
+    fun onForegroundApp(pkg: String?) {
+        if (pkg == null || pkg == appCtx?.packageName || pkg == NetflixLauncher.NETFLIX) return
+        val p = pkg.lowercase()
+        if (p == "android" || "systemui" in p || "ime" in p || "keyboard" in p || "notification" in p || "volume" in p) return
+        if (lobbyActive) { AppLog.i(TAG, "Left Netflix ($pkg) -> closing lobby"); closeLobbyFromTv() }
+        if (TvOverlay.mode == TvOverlay.Mode.PAUSED) TvOverlay.hide()
+    }
+
     private fun exitLobby() {
+        main.removeCallbacks(lobbyTimeout)
         lobbyActive = false
         lobbyReady = false
         lobbyPoll?.let { main.removeCallbacks(it) }

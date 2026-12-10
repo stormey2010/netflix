@@ -40,7 +40,7 @@ object TvOverlay {
 
     fun init(c: Context) { ctx = c.applicationContext }
 
-    fun showWaiting(host: String, title: String?) = main.post {
+    fun showWaiting(host: String, title: String?, onClose: () -> Unit) = main.post {
         val c = ctx ?: return@post
         if (!Settings.canDrawOverlays(c)) return@post
         if (mode == Mode.WAITING) { (root?.tag as? TextView)?.text = subtitleFor(title, host); return@post }
@@ -52,11 +52,38 @@ object TvOverlay {
         sub.setPadding(0, dp(c, 10), 0, dp(c, 34))
         content.addView(sub)
         content.addView(dotsRow(c))
-        content.addView(text(c, "$host can start it from their browser", 17f, Color.parseColor("#80FFFFFF")).apply {
-            setPadding(0, dp(c, 34), 0, 0)
+        val close = pillButton(c, "Close", primary = false) { hide(); onClose() }
+        content.addView(close, LinearLayout.LayoutParams(-2, dp(c, 56)).apply { topMargin = dp(c, 40) })
+        content.addView(text(c, "$host starts it from their browser", 17f, Color.parseColor("#80FFFFFF")).apply {
+            setPadding(0, dp(c, 22), 0, 0)
         })
-        attach(c, content, focusable = false, Mode.WAITING)
+        attach(c, content, focusable = true, Mode.WAITING)
         root?.tag = sub
+        close.requestFocus()
+    }
+
+    private fun pillButton(c: Context, label: String, primary: Boolean, onClick: () -> Unit) = Button(c).apply {
+        text = label
+        textSize = 20f
+        isAllCaps = false
+        typeface = Typeface.DEFAULT_BOLD
+        stateListAnimator = null
+        setPadding(dp(c, 36), 0, dp(c, 36), 0)
+        fun bg(f: Boolean) = GradientDrawable().apply {
+            cornerRadius = dp(c, 6).toFloat()
+            setColor(if (primary || f) Color.WHITE else Color.parseColor("#996D6D6E"))
+        }
+        background = bg(false)
+        setTextColor(if (primary) Color.BLACK else Color.WHITE)
+        setOnFocusChangeListener { v, f ->
+            v.background = bg(f)
+            (v as Button).setTextColor(if (primary || f) Color.BLACK else Color.WHITE)
+            v.animate().scaleX(if (f) 1.06f else 1f).scaleY(if (f) 1.06f else 1f).setDuration(140).start()
+        }
+        setOnClickListener { onClick() }
+        setOnKeyListener { _, code, ev ->
+            if (ev.action == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_BACK) { onClick(); true } else false
+        }
     }
 
     /** by = null means this TV paused. */

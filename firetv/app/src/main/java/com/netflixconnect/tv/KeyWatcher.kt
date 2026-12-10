@@ -21,6 +21,10 @@ class KeyWatcher : AccessibilityService() {
         return false
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            SessionMonitor.onForegroundApp(event.packageName?.toString())
+        }
+    }
     override fun onInterrupt() {}
 }

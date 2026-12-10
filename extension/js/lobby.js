@@ -37,7 +37,9 @@ const ncLobby = {
       if (!ncSync.sessionEnabled) return;
       const id = ncGetMediaId();
       if (!id) {
+        // Back on the home/browse page: drop any lobby or pause screen.
         if (this.mediaId) this.reset();
+        this.hidePaused();
         return;
       }
       if (id !== this.mediaId && ncGetVideo()?.readyState >= 1) this.maybeOpen();
@@ -95,6 +97,13 @@ const ncLobby = {
 
   handle(data) {
     if (data.source_user && data.source_user === ncUser.current) return;
+    if (data.command === 'lobby_cancel') {
+      // TV closed its waiting screen or went home.
+      this._earlyReady = null;
+      if (this.open) this._close();
+      this.hidePaused();
+      return;
+    }
     if (data.command === 'lobby_ready') {
       const ready = {
         seconds: Number(data.seconds),
