@@ -120,3 +120,17 @@ def app_apk(request: Request, _: Principal = Depends(require_principal)) -> File
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No release published")
     return FileResponse(APK_DIR / "nc-tv.apk", media_type="application/vnd.android.package-archive",
                         filename="netflix-connect.apk")
+
+
+@router.get("/tv")
+def app_apk_public(request: Request) -> FileResponse:
+    """Short public link for reinstalling on a fresh TV (e.g. typed into Downloader).
+
+    The APK holds no secrets: it still needs the app password or a QR approval
+    to sign in. Rate-limited per IP.
+    """
+    ratelimit.check("apk_public", request, limit=6, window_s=600)
+    if _release() is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No release published")
+    return FileResponse(APK_DIR / "nc-tv.apk", media_type="application/vnd.android.package-archive",
+                        filename="netflix-connect.apk", headers={"Cache-Control": "no-store"})
