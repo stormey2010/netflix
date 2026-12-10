@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Netflix Connect app icon">
+  <defs>
+    <linearGradient id="night" x1="8" y1="6" x2="100" y2="104" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#20191d"/>
+      <stop offset=".55" stop-color="#0b0b0f"/>
+      <stop offset="1" stop-color="#151015"/>
+    </linearGradient>
+  </defs>
+  <g transform="scale(4.74074074)">
+    <path fill="url(#night)" d="M0 0h108v108H0z"/>
+    <path fill="#18e50914" d="M0 0h51L15 108H0z"/>
+
+    <path fill="#111218" stroke="#f5f3f4" stroke-width="2.2" d="M18 35c0-3.3 2.7-6 6-6h24c3.3 0 6 2.7 6 6v21c0 3.3-2.7 6-6 6H24c-3.3 0-6-2.7-6-6z"/>
+    <path fill="#3b202b" d="M23 35c0-1.1.9-2 2-2h22c1.1 0 2 .9 2 2v17H23z"/>
+    <path fill="#f5f3f4" d="M17 62h38l-3 4H21z"/>
+
+    <path fill="#111218" stroke="#f5f3f4" stroke-width="2.2" d="M60 32c0-3.3 2.7-6 6-6h22c3.3 0 6 2.7 6 6v27c0 3.3-2.7 6-6 6H66c-3.3 0-6-2.7-6-6z"/>
+    <path fill="#251720" d="M65 32c0-1.1.9-2 2-2h20c1.1 0 2 .9 2 2v22H65z"/>
+    <path fill="#dad7da" d="M69 68h10l-2 4h-6zM82 68h10l-2 4h-6z"/>
+
+    <path fill="none" stroke="#ff8a8f" stroke-width="2" stroke-linecap="round" d="M46 33c4-3 9-4 14-3M62 65c-5 3-11 3-16 1"/>
+    <path fill="#ff8a8f" d="m58 28 5 2-5 3zM49 68l-5-2 5-3z"/>
+    <circle cx="54" cy="47" r="10" fill="#e50914"/>
+    <path fill="#fff" d="M52 42.5c0-.9.9-1.4 1.7-.9l6.1 4.5c.7.5.7 1.4 0 1.9l-6.1 4.5c-.8.6-1.7 0-1.7-.9z"/>
+  </g>
+</svg>
