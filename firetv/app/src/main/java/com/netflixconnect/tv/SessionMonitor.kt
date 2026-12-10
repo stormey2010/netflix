@@ -244,6 +244,8 @@ object SessionMonitor {
             .put("service", service)
             .apply { launchedWatchId?.let { put("media_id", it) } }
             .put("event_id", UUID.randomUUID().toString())
+        // Netflix's pause while scrubbing isn't a pause: the seek that follows is what counts.
+        if (cmd == "pause" && SystemClock.elapsedRealtime() < scrubUntil) return
         if (cmd != "seek") AppLog.d(TAG, "emit $cmd @ ${"%.1f".format(seconds)}")
         if (cmd == "pause") showPausedIfWatching(null, currentTitle, (seconds * 1000).toLong()) { resumeFromOverlay() }
         if (cmd == "play") TvOverlay.hideIf(TvOverlay.Mode.PAUSED)
@@ -485,6 +487,16 @@ object SessionMonitor {
         if (fg != null && fg != NetflixLauncher.NETFLIX) return
         if (controller?.packageName != NetflixLauncher.NETFLIX || launchedWatchId == null) return
         TvOverlay.showPaused(by, title, pos, onResume)
+    }
+
+    /** Fast-forward/rewind/◀▶: Netflix pauses while scrubbing; that's not a real pause. */
+    @Volatile private var scrubUntil = 0L
+
+    fun onSeekKey() {
+        val c = controller
+        if (c?.packageName != NetflixLauncher.NETFLIX || launchedWatchId == null) return
+        scrubUntil = SystemClock.elapsedRealtime() + 4000
+        TvOverlay.hideIf(TvOverlay.Mode.PAUSED)
     }
 
     /** Back on the remote: closes our screens instead of reaching Netflix underneath. */

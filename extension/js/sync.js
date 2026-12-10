@@ -139,7 +139,9 @@ const ncSync = {
     // (catch-up jumps, intro handling, speed nudges) must never move the TV.
     if (ncFollower.active() || ncLobby.isOpen()) {
       if (['sync_segment', 'sync_segment_clear', 'sync_speed', 'sync_align'].includes(command)) return;
-      if (command === 'sync_seek' && (Date.now() - ncFollower.lastSeekAt < 8000 || ncLobby.isOpen())) return;
+      // Our own catch-up jumps are marked remote and never reach here; a seek
+      // here is the user's, so it moves the TV.
+      if (command === 'sync_seek' && ncLobby.isOpen()) return;
     }
     const payload = {
       command,
@@ -161,6 +163,8 @@ const ncSync = {
     }
     this.lastOutbound = { command, seconds: payload.seconds, at: now };
     ncFollower.noteLocalAction();
+    // Give the TV time to land on our new spot before following it again.
+    if (command === 'sync_seek' || command === 'sync_skip') ncFollower.noteUserSeek();
     console.log(`[Netflix Connect] Sync out: ${command} @ ${payload.seconds}s`, extra);
 
     const envelope = typeof ncStream.wrapSync === 'function'

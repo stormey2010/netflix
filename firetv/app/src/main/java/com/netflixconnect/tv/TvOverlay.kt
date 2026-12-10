@@ -112,7 +112,8 @@ object TvOverlay {
         content.addView(text(c, meta.ifEmpty { "Netflix" }, 22f, Color.parseColor("#C8FFFFFF")).apply {
             setPadding(0, dp(c, 10), 0, dp(c, 40))
         })
-        val resume = Button(c).apply {
+        val resume = TextView(c).apply {
+            gravity = android.view.Gravity.CENTER
             text = if (by == null) "▶   Play" else "▶   Resume"
             textSize = 22f
             isAllCaps = false
@@ -121,22 +122,14 @@ object TvOverlay {
             stateListAnimator = null
             setPadding(dp(c, 40), 0, dp(c, 44), 0)
             background = GradientDrawable().apply { cornerRadius = dp(c, 6).toFloat(); setColor(Color.WHITE) }
-            setOnFocusChangeListener { v, f -> v.animate().scaleX(if (f) 1.06f else 1f).scaleY(if (f) 1.06f else 1f).setDuration(140).start() }
-            setOnClickListener { hide(); onResume() }
-            setOnKeyListener { _, code, ev ->
-                if (ev.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
-                when (code) {
-                    KeyEvent.KEYCODE_BACK -> { hide(); true }
-                    else -> false
-                }
-            }
         }
         content.addView(resume, LinearLayout.LayoutParams(-2, dp(c, 64)))
-        content.addView(text(c, if (by == null) "Paused for your partner too" else "Resume plays it for both of you", 17f, Color.parseColor("#80FFFFFF")).apply {
+        content.addView(text(c, (if (by == null) "Paused for your partner too" else "Plays it for both of you") + "  ·  Press ⏯ to play, ◀ ▶ to skip around", 17f, Color.parseColor("#80FFFFFF")).apply {
             setPadding(0, dp(c, 28), 0, 0)
         })
-        attach(c, content, focusable = true, Mode.PAUSED)
-        resume.requestFocus()
+        // Not focusable: ⏯, Back and seeking are handled by KeyWatcher, and the
+        // remote keeps working in Netflix underneath (fast-forward, rewind).
+        attach(c, content, focusable = false, Mode.PAUSED)
     }
 
     fun hide() = main.post { removeNow(animated = true) }

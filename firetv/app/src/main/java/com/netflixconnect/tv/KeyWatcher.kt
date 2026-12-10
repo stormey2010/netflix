@@ -17,6 +17,10 @@ class KeyWatcher : AccessibilityService() {
                 KeyEvent.KEYCODE_MEDIA_PLAY,
                 KeyEvent.KEYCODE_MEDIA_PAUSE -> return SessionMonitor.onRemoteKey(event.keyCode)
                 KeyEvent.KEYCODE_BACK -> return SessionMonitor.onBackKey()
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+                KeyEvent.KEYCODE_MEDIA_REWIND,
+                KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT -> SessionMonitor.onSeekKey()
             }
         }
         return false

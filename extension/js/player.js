@@ -338,6 +338,11 @@ const ncFollower = {
     this.mismatch = 0;
   },
 
+  noteUserSeek() {
+    this.lastLocalAt = Date.now() + 4500; // ~7 s grace while the TV seeks
+    this.lastSeekAt = Date.now();
+  },
+
   active() {
     return Date.now() - this.lastTickAt < 4000;
   },
