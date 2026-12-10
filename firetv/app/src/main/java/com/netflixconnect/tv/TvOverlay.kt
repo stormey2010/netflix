@@ -52,14 +52,13 @@ object TvOverlay {
         sub.setPadding(0, dp(c, 10), 0, dp(c, 34))
         content.addView(sub)
         content.addView(dotsRow(c))
-        val close = pillButton(c, "Close", primary = false) { hide(); onClose() }
-        content.addView(close, LinearLayout.LayoutParams(-2, dp(c, 56)).apply { topMargin = dp(c, 40) })
-        content.addView(text(c, "$host starts it from their browser", 17f, Color.parseColor("#80FFFFFF")).apply {
-            setPadding(0, dp(c, 22), 0, 0)
+        // Not focusable: taking focus stops Netflix from starting the video underneath.
+        // Back is caught by KeyWatcher (SessionMonitor.onBackKey) and closes this screen.
+        content.addView(text(c, "$host starts it from their browser  ·  Press Back to close", 17f, Color.parseColor("#80FFFFFF")).apply {
+            setPadding(0, dp(c, 40), 0, 0)
         })
-        attach(c, content, focusable = true, Mode.WAITING)
+        attach(c, content, focusable = false, Mode.WAITING)
         root?.tag = sub
-        close.requestFocus()
     }
 
     private fun pillButton(c: Context, label: String, primary: Boolean, onClick: () -> Unit) = Button(c).apply {
