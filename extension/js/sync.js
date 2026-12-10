@@ -594,7 +594,20 @@ const ncSync = {
       const c = data.command;
       if (c === 'play' || c === 'sync_play') { ncLobby.hidePaused(); ncPlayer.remotePlay(null); return; }
       if (c === 'pause' || c === 'sync_pause') { ncPlayer.remotePause(null); ncLobby.showPaused(data.source_user || 'Partner'); return; }
+      if (c === 'scrub') {
+        ncPlayer.remotePause(null);
+        ncLobby.showScrubbing(data.source_user || 'Partner');
+        return;
+      }
       if (c === 'seek' && Number.isFinite(data.seconds)) {
+        // Done skipping but left paused on the TV: show the normal paused screen.
+        if (ncLobby._scrubbing) {
+          const by = data.source_user || 'Partner';
+          setTimeout(() => {
+            const v = ncGetVideo();
+            if (ncLobby._scrubbing && v?.paused && ncFollower.lastTick?.paused) ncLobby.showPaused(by);
+          }, 3000);
+        }
         ncFollower.lastSeekAt = Date.now();
         ncPlayer.remoteSeek(this.compensatedSeconds(data, data.paused === false), { force: true });
         return;

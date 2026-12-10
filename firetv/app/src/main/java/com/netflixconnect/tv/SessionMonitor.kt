@@ -495,8 +495,19 @@ object SessionMonitor {
     fun onSeekKey() {
         val c = controller
         if (c?.packageName != NetflixLauncher.NETFLIX || launchedWatchId == null) return
-        scrubUntil = SystemClock.elapsedRealtime() + 4000
+        val now = SystemClock.elapsedRealtime()
+        val newScrub = now >= scrubUntil
+        scrubUntil = now + 4000
         TvOverlay.hideIf(TvOverlay.Mode.PAUSED)
+        // Partner waits on a "skipping around" screen and jumps here when we're done.
+        if (newScrub && sessionOn && !lobbyActive) {
+            onLocalSync?.invoke(
+                JSONObject().put("type", "sync").put("command", "scrub")
+                    .put("seconds", (estimatedPosition() ?: 0L) / 1000.0).put("paused", true)
+                    .put("service", "netflix").put("media_id", launchedWatchId)
+                    .put("event_id", UUID.randomUUID().toString())
+            )
+        }
     }
 
     /** Back on the remote: closes our screens instead of reaching Netflix underneath. */

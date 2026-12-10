@@ -177,6 +177,15 @@ const ncLobby = {
     const v = ncGetVideo();
     if (!v) return;
     this._pausedBy = byUser || null;
+    this._scrubbing = false;
+    this._render('paused');
+  },
+
+  /** Partner is fast-forwarding/rewinding on the TV: we wait, then jump to their spot. */
+  showScrubbing(byUser) {
+    if (this.open || !ncSync.sessionEnabled || !ncGetVideo()) return;
+    this._pausedBy = byUser || 'Partner';
+    this._scrubbing = true;
     this._render('paused');
   },
 
@@ -299,7 +308,7 @@ const ncLobby = {
       const mine = !this._pausedBy;
       this._stage.innerHTML = `
         <div class="panel enter">
-          <div class="kicker"><span class="logo">N</span>PAUSED</div>
+          <div class="kicker"><span class="logo">N</span>${this._scrubbing ? 'SKIPPING' : 'PAUSED'}</div>
           <h1 data-el="who"></h1>
           <div class="sub" data-el="meta"></div>
           <div class="actions">
@@ -309,10 +318,12 @@ const ncLobby = {
         </div>`;
       this._els = {};
       this._stage.querySelectorAll('[data-el]').forEach((el) => { this._els[el.dataset.el] = el; });
-      this._els.who.textContent = mine ? 'You paused' : `${this._pausedBy} paused`;
+      this._els.who.textContent = this._scrubbing ? `${this._pausedBy} is skipping around`
+        : (mine ? 'You paused' : `${this._pausedBy} paused`);
       const pos = v ? ncFmtTime(v.currentTime) : '';
       this._els.meta.textContent = [title, pos].filter(Boolean).join('  ·  ');
-      this._els.foot.textContent = mine ? `Paused for ${partner} too.` : 'Resume plays it for both of you.';
+      this._els.foot.textContent = this._scrubbing ? "You'll jump to their spot when they're done."
+        : (mine ? `Paused for ${partner} too.` : 'Resume plays it for both of you.');
       this._els.resume.addEventListener('click', () => this.resume());
       this._els.resume.focus({ preventScroll: true });
     }
