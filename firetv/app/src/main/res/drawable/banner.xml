@@ -1,2 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="#E50914"/><size android:width="320dp" android:height="180dp"/></shape>
+<!-- Original artwork: two linked screens sharing one play button. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <gradient android:angle="315" android:startColor="#1A0B10" android:endColor="#5A0A12" android:type="linear"/>
+        </shape>
+    </item>
+    <item android:drawable="@drawable/banner_art"/>
+</layer-list>
