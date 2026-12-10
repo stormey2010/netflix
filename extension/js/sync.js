@@ -311,6 +311,7 @@ const ncSync = {
 
     video.addEventListener('seeking', () => {
       if (!this.seekInProgress && this._seekFrom == null) this._seekFrom = this.lastKnownTime;
+      if (!ncPlayer.wasRemote('seek')) ncLobby.hidePaused(); // user is moving around
       this.markSeekIntent(1200);
       this.seekInProgress = true;
     });

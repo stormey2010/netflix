@@ -244,7 +244,9 @@ const ncLobby = {
   _render(mode) {
     this._ensureRoot();
     this._mode = mode;
-    this._root.style.pointerEvents = 'auto';
+    // The pause screen must not block Netflix's controls (seek bar, ±10 s):
+    // only its own panel takes clicks. The lobby is modal.
+    this._root.style.pointerEvents = mode === 'lobby' ? 'auto' : 'none';
     const partner = ncUser.partner || 'Partner';
     const title = ncProviderTitle() || '';
     const v = ncGetVideo();
