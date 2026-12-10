@@ -186,6 +186,7 @@ const ncLobby = {
 
   resume() {
     this._hide();
+    ncSync.clearHoldPause();
     // A real user action: the normal 'play' listener relays it to the TV.
     ncPlayer._forcePlay();
   },

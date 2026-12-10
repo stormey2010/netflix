@@ -271,7 +271,10 @@ const ncSync = {
         return;
       }
       // Netflix often auto-resumes right after a user pause — don't relay that.
-      if (this.shouldHoldPause()) {
+      // A real click/keypress always wins (otherwise Play loops back to paused).
+      const userGesture = !!navigator.userActivation?.isActive;
+      if (this.shouldHoldPause() && !userGesture) {
+        ncPlayer._mark('pause');
         ncPlayer.enforcePause();
         this.lastPaused = true;
         return;
@@ -289,15 +292,25 @@ const ncSync = {
         this.lastPaused = true;
         return;
       }
-      this.resumeAfterPartnerReturn = false;
-      this.seekPlaybackWasPaused = true;
-      this.holdPause(1500);
-      ncPlayer.cancelSoftSync();
-      this.sendPlayPause(true);
-      if (document.visibilityState === 'visible') ncLobby.showPaused(null);
+      // Netflix pauses the <video> briefly while seeking (scrub bar, ±10 s,
+      // arrow keys). That's not a pause: ignore it, and re-check shortly in
+      // case it was a real one.
+      const settle = (delay) => setTimeout(() => {
+        if (!video.paused || ncPlayer.wasRemote('pause')) return;
+        if (this.isSeekTransition(video)) { settle(300); return; }
+        if (this.lastPaused && this._lastPlayPause === 'pause') return; // already sent
+        this.resumeAfterPartnerReturn = false;
+        this.seekPlaybackWasPaused = true;
+        this.holdPause(1500);
+        ncPlayer.cancelSoftSync();
+        this.sendPlayPause(true);
+        if (document.visibilityState === 'visible') ncLobby.showPaused(null);
+      }, delay);
+      settle(this.isSeekTransition(video) ? 300 : 120);
     });
 
     video.addEventListener('seeking', () => {
+      if (!this.seekInProgress && this._seekFrom == null) this._seekFrom = this.lastKnownTime;
       this.markSeekIntent(1200);
       this.seekInProgress = true;
     });
@@ -306,22 +319,35 @@ const ncSync = {
       this.seekInProgress = false;
       this.seekIntentUntil = Date.now() + 500;
       ncTelemetry.push({ action: 'video_seeked', instant: true });
-      if (ncPlayer.wasRemote('seek')) {
-        this.lastKnownTime = video.currentTime;
-        return;
-      }
-      const jump = Math.abs(video.currentTime - this.lastKnownTime);
-      if (jump > this.SEEK_DETECT_THRESHOLD_S) {
-        ncPlayer.cancelSoftSync();
-        this.send('sync_seek', video.currentTime, {
-          paused: this.lastPaused || video.paused,
-        });
-      }
+      const from = this._seekFrom ?? this.lastKnownTime;
+      this._seekFrom = null;
       this.lastKnownTime = video.currentTime;
+      if (ncPlayer.wasRemote('seek')) return;
+      if (Math.abs(video.currentTime - from) > this.SEEK_DETECT_THRESHOLD_S) {
+        ncPlayer.cancelSoftSync();
+        ncFollower.noteUserSeek();
+        // Coalesce rapid seeks (spamming ±10 s / arrows) into one for the TV.
+        clearTimeout(this._seekSendTimer);
+        this._seekSendTimer = setTimeout(() => {
+          this.send('sync_seek', video.currentTime, { paused: this.lastPaused });
+        }, 350);
+      }
       setTimeout(() => {
         if (!this.isSeekTransition(video)) this.lastPaused = video.paused;
       }, 550);
     });
+
+    if (!this._seekIntentHooks) {
+      this._seekIntentHooks = true;
+      const SEEK_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'j', 'l', 'J', 'L']);
+      window.addEventListener('keydown', (e) => {
+        if (SEEK_KEYS.has(e.key)) { this.markSeekIntent(1500); ncFollower.noteUserSeek(); }
+      }, true);
+      window.addEventListener('pointerdown', (e) => {
+        const el = e.target?.closest?.('[data-uia*="seek" i],[data-uia*="timeline" i],[data-uia*="scrubber" i],[aria-label*="seek" i],[aria-label*="forward" i],[aria-label*="back" i],[role="slider"]');
+        if (el) { this.markSeekIntent(4000); ncFollower.noteUserSeek(); }
+      }, true);
+    }
 
     video.addEventListener('timeupdate', () => {
       if (this.isSeekTransition(video) || ncPlayer.wasRemote('seek')) {
@@ -329,7 +355,8 @@ const ncSync = {
         return;
       }
       const jump = Math.abs(video.currentTime - this.lastKnownTime);
-      if (jump > 2) {
+      if (jump > 2 && this._seekFrom == null) {
+        ncFollower.noteUserSeek();
         this.send('sync_seek', video.currentTime, { paused: video.paused });
       }
       this.lastKnownTime = video.currentTime;
