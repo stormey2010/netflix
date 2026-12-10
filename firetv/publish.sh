@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 NOTES="${1:-}"
-CODE=$(date -u +%y%m%d%H%M | cut -c1-9)   # monotonically increasing, fits in int
+CODE=$(( 300000000 + ($(date -u +%s) - 1767225600) / 60 ))   # minutes since 2026-01-01, always increasing
 NAME="1.$(date -u +%y.%m%d.%H%M)"
 ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}" ./gradlew -q assembleDebug -PncVersionCode="$CODE" -PncVersionName="$NAME"
 APK=app/build/outputs/apk/debug/app-debug.apk

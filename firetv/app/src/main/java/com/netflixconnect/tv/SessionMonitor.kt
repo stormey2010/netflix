@@ -44,7 +44,10 @@ object SessionMonitor {
         override fun onSessionDestroyed() { attach(null); prev = null }
     }
 
+    private var appCtx: Context? = null
+
     fun start(ctx: Context) {
+        appCtx = ctx.applicationContext
         if (started) return
         val m = ctx.getSystemService(MediaSessionManager::class.java)
         val comp = ComponentName(ctx, MediaListener::class.java)
@@ -195,6 +198,19 @@ object SessionMonitor {
             "sync_play" -> cmd = "play"
         }
         val seconds = event.optDouble("seconds", Double.NaN)
+        // Partner is playing a different title (or Netflix isn't on it yet): open it on the TV.
+        val service = event.optString("service")
+        val mediaId = event.optString("media_id")
+        if (service == "netflix" && mediaId.isNotBlank() && mediaId != launchedWatchId && cmd != "pause") {
+            val ctx = appCtx
+            if (ctx != null) {
+                AppLog.i(TAG, "Partner is on netflix:$mediaId -> opening it")
+                val watch = JSONObject().put("service", "netflix").put("watch_id", mediaId)
+                if (!seconds.isNaN()) watch.put("position_s", seconds)
+                NetflixLauncher.launchWatch(ctx, watch)
+                return
+            }
+        }
         val toleranceMs = (Prefs.driftToleranceS * 1000).toLong()
         val source = "remote"
         suppressEcho()
