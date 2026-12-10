@@ -31,6 +31,8 @@ const ncUser = {
         this.current = msg.user;
         console.log('[Netflix Connect] User changed to:', this.current);
         if (typeof ncStream !== 'undefined' && !ncStream.stopped) ncStream.restart();
+        // Tab was open before sign-in: boot realtime now instead of staying dead.
+        else if (typeof ncBootRealtime === 'function') ncBootRealtime();
       }
       if (msg?.type === 'nc.auth.revoked') {
         this.current = 'unknown';

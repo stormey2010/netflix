@@ -258,8 +258,21 @@ chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'nc.stream') return;
   streamSubscribers.add(port);
   port.onDisconnect.addListener(() => streamSubscribers.delete(port));
-  ncAuthRead().then(({ token }) => {
-    if (token) ncBgRealtime.start().catch(() => {});
+  ncAuthRead().then(async ({ token }) => {
+    if (!token) return;
+    ncBgRealtime.start().catch(() => {});
+    // The server only sends `init` when the socket first opens. A tab that
+    // connects later must still learn about an existing session, so send it
+    // a fresh snapshot now.
+    try {
+      const res = await ncAuthFetch(NC_CONFIG.ENDPOINTS.INVITE_STATUS, { method: 'GET' });
+      if (!res.ok) return;
+      const st = await res.json();
+      port.postMessage({
+        type: 'nc.stream.event',
+        data: { channel: 'init', invite: st.invite || null, connection: st.connection || null, server_sent_ms: Date.now() },
+      });
+    } catch {}
   });
 });
 
@@ -353,8 +366,21 @@ chrome.runtime.onInstalled.addListener((details) => {
 
 chrome.runtime.onStartup.addListener(() => {
   ncEnsureUpdateAlarm();
-  ncAuthRead().then(({ token }) => {
-    if (token) ncBgRealtime.start().catch(() => {});
+  ncAuthRead().then(async ({ token }) => {
+    if (!token) return;
+    ncBgRealtime.start().catch(() => {});
+    // The server only sends `init` when the socket first opens. A tab that
+    // connects later must still learn about an existing session, so send it
+    // a fresh snapshot now.
+    try {
+      const res = await ncAuthFetch(NC_CONFIG.ENDPOINTS.INVITE_STATUS, { method: 'GET' });
+      if (!res.ok) return;
+      const st = await res.json();
+      port.postMessage({
+        type: 'nc.stream.event',
+        data: { channel: 'init', invite: st.invite || null, connection: st.connection || null, server_sent_ms: Date.now() },
+      });
+    } catch {}
   });
 });
 

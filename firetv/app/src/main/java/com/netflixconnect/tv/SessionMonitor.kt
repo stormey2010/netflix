@@ -165,6 +165,9 @@ object SessionMonitor {
     }
 
     private fun emitLocalSync(s: PlaybackState?, kind: String) {
+        // While we're opening a title for the partner (and doing the initial seek),
+        // don't broadcast Netflix's startup states (e.g. "play @ 0s") back to them.
+        if (SystemClock.elapsedRealtime() - launchAt < 15_000) return
         val paused = s?.state != PlaybackState.STATE_PLAYING
         val seconds = (estimatedPosition() ?: s?.position ?: 0L) / 1000.0
         val cmd = when {
@@ -180,6 +183,7 @@ object SessionMonitor {
             .put("seconds", seconds)
             .put("paused", paused)
             .put("service", service)
+            .apply { launchedWatchId?.let { put("media_id", it) } }
             .put("event_id", UUID.randomUUID().toString())
         onLocalSync?.invoke(body)
     }

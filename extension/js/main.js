@@ -15,8 +15,15 @@
   ncMessages.init();
   ncUser.setupChangeListener();
 
-  ncUser.load().then(() => {
-    if (!ncUser.current || ncUser.current === 'unknown') return;
+  ncUser.load().then(() => ncBootRealtime());
+})();
+
+/** Start realtime + passive reporting once we know who we are. Safe to call twice. */
+function ncBootRealtime() {
+  if (ncBootRealtime.done) return;
+  if (!ncUser.current || ncUser.current === 'unknown') return;
+  ncBootRealtime.done = true;
+  {
     ncStream.start(); // needed for invite + connection events
     // Report the current supported site for dashboard visibility without
     // enabling partner navigation or playback control.
@@ -26,5 +33,5 @@
     // remain gated by ncSession.
     ncTelemetry.start();
     console.log('[Netflix Connect] Ready as', ncUser.current, '(inactive on page)');
-  });
-})();
+  }
+}
