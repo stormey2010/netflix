@@ -1,6 +1,5 @@
 package com.netflixconnect.tv
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -15,146 +14,108 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.LinearInterpolator
 import android.widget.Button
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.json.JSONObject
 
-/** Full-screen invite shown over any app (needs SYSTEM_ALERT_WINDOW). */
+/**
+ * Small Fire OS-style notification card in the top-right corner.
+ * "Parker invited you to start watching" with Join / Dismiss.
+ * SELECT joins, BACK dismisses; disappears on its own after 30 s.
+ */
 class InviteOverlay(private val ctx: Context) {
     private val main = Handler(Looper.getMainLooper())
     private var view: View? = null
     private var wm: WindowManager? = null
     private var timeout: Runnable? = null
-    private var countdown: ValueAnimator? = null
 
-    private val red = Color.parseColor("#E50914")
-    private val muted = Color.parseColor("#A3A3AD")
+    // Fire OS system UI palette
+    private val cardBg = Color.parseColor("#F21F2227")
+    private val textPrimary = Color.parseColor("#F2F2F2")
+    private val textSecondary = Color.parseColor("#9EA3AA")
+    private val chipBg = Color.parseColor("#33383F")
+    private val focusBg = Color.WHITE
+    private val focusText = Color.parseColor("#0F1111")
 
+    @Suppress("UNUSED_PARAMETER")
     fun show(from: String, title: String, invite: JSONObject, done: (Boolean) -> Unit): Boolean {
         if (!Settings.canDrawOverlays(ctx)) return false
         dismiss()
         wm = ctx.getSystemService(WindowManager::class.java)
 
-        val watch = invite.optJSONObject("watch") ?: invite.optJSONObject("invite")?.optJSONObject("watch")
-        val pos = watch?.optDouble("position_s", Double.NaN) ?: Double.NaN
-        val showTitle = title.takeIf { it.isNotBlank() && it != "Netflix" } ?: "Watch together"
-
-        // ---- avatar + headline ----
-        val avatar = TextView(ctx).apply {
-            text = from.take(1).uppercase()
-            textSize = 34f
-            setTextColor(Color.WHITE)
+        // App badge + app name row (like Fire OS notifications)
+        val badge = TextView(ctx).apply {
+            text = "N"
+            textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(red, Color.parseColor("#8F0610")))
-                .apply { shape = GradientDrawable.OVAL }
+            background = GradientDrawable().apply { cornerRadius = dp(5).toFloat(); setColor(Color.parseColor("#E50914")) }
         }
-        val kicker = text("${from.uppercase()} INVITED YOU", 14f, red, bold = true).apply { letterSpacing = 0.12f }
-        val headline = text(showTitle, 32f, Color.WHITE, bold = true).apply { maxLines = 2 }
-        val headCol = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), 0, 0, 0)
-            addView(kicker)
-            addView(headline, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) })
-        }
-        val head = LinearLayout(ctx).apply {
+        val appName = text("Netflix Connect", 13f, textSecondary).apply { setPadding(dp(10), 0, 0, 0) }
+        val header = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(avatar, LinearLayout.LayoutParams(dp(84), dp(84)))
-            addView(headCol, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(badge, LinearLayout.LayoutParams(dp(22), dp(22)))
+            addView(appName)
         }
 
-        val details = buildList {
-            add("Netflix")
-            if (!pos.isNaN() && pos > 5) add("Starts at ${fmt(pos)}")
-            add("Synced with $from")
-        }.joinToString("  ·  ")
-        val sub = text(details, 17f, muted).apply { setPadding(0, dp(22), 0, dp(30)) }
+        val message = text("$from invited you to start watching", 17f, textPrimary).apply {
+            setPadding(0, dp(12), 0, dp(16))
+        }
 
-        // ---- buttons ----
-        val accept = button("▶  Watch now", primary = true)
-        val decline = button("Not now", primary = false)
-        val row = LinearLayout(ctx).apply {
+        val join = chip("Join")
+        val dismissBtn = chip("Dismiss")
+        val actions = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
-            clipChildren = false
-            addView(accept, LinearLayout.LayoutParams(0, dp(64), 1.4f).apply { marginEnd = dp(16) })
-            addView(decline, LinearLayout.LayoutParams(0, dp(64), 1f))
+            addView(join, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(10) })
+            addView(dismissBtn, LinearLayout.LayoutParams(0, dp(40), 1f))
         }
-
-        // ---- countdown bar ----
-        val track = FrameLayout(ctx).apply {
-            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#2A2A33")) }
-        }
-        val bar = View(ctx).apply {
-            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(red) }
-            pivotX = 0f
-        }
-        track.addView(bar, FrameLayout.LayoutParams(-1, -1))
 
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            clipChildren = false
-            setPadding(dp(44), dp(40), dp(44), dp(32))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(28).toFloat()
-                setColor(Color.parseColor("#16161C"))
-                setStroke(dp(1), Color.parseColor("#2E2E38"))
-            }
-            elevation = dp(24).toFloat()
-            addView(head)
-            addView(sub)
-            addView(row)
-            addView(track, LinearLayout.LayoutParams(-1, dp(4)).apply { topMargin = dp(28) })
-        }
-
-        val scrim = FrameLayout(ctx).apply {
-            setBackgroundColor(Color.parseColor("#C0000000"))
-            clipChildren = false
-            addView(card, FrameLayout.LayoutParams(dp(760), -2, Gravity.CENTER))
-            isFocusable = true
+            setPadding(dp(20), dp(16), dp(20), dp(18))
+            background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(cardBg) }
+            elevation = dp(12).toFloat()
+            addView(header)
+            addView(message)
+            addView(actions)
         }
 
         var finished = false
         fun complete(ok: Boolean) {
             if (finished) return
             finished = true
-            card.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(140).start()
-            scrim.animate().alpha(0f).setDuration(160).withEndAction { dismiss(); done(ok) }.start()
+            card.animate().alpha(0f).translationX(dp(40).toFloat()).setDuration(160)
+                .withEndAction { dismiss(); done(ok) }.start()
         }
-        val back = View.OnKeyListener { _, code, ev ->
+        val keys = View.OnKeyListener { _, code, ev ->
             if (ev.action == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_BACK) { complete(false); true } else false
         }
-        scrim.setOnKeyListener(back); accept.setOnKeyListener(back); decline.setOnKeyListener(back)
-        accept.setOnClickListener { complete(true) }
-        decline.setOnClickListener { complete(false) }
+        join.setOnKeyListener(keys); dismissBtn.setOnKeyListener(keys)
+        join.setOnClickListener { complete(true) }
+        dismissBtn.setOnClickListener { complete(false) }
 
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+            dp(380),
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
-        )
-        wm?.addView(scrim, lp)
-        view = scrim
-
-        // entrance
-        scrim.alpha = 0f
-        card.alpha = 0f; card.translationY = dp(40).toFloat(); card.scaleX = 0.96f; card.scaleY = 0.96f
-        scrim.animate().alpha(1f).setDuration(200).start()
-        card.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
-            .setInterpolator(DecelerateInterpolator()).setDuration(320).start()
-        accept.requestFocus()
-
-        countdown = ValueAnimator.ofFloat(1f, 0f).apply {
-            duration = TIMEOUT_MS
-            interpolator = LinearInterpolator()
-            addUpdateListener { bar.scaleX = it.animatedValue as Float }
-            start()
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = dp(40)
+            y = dp(32)
         }
+        wm?.addView(card, lp)
+        view = card
+
+        card.alpha = 0f
+        card.translationX = dp(40).toFloat()
+        card.animate().alpha(1f).translationX(0f).setInterpolator(DecelerateInterpolator()).setDuration(220).start()
+        join.requestFocus()
+
         timeout = Runnable { complete(false) }
         main.postDelayed(timeout!!, TIMEOUT_MS)
         return true
@@ -163,42 +124,35 @@ class InviteOverlay(private val ctx: Context) {
     fun dismiss() {
         timeout?.let { main.removeCallbacks(it) }
         timeout = null
-        countdown?.cancel(); countdown = null
         view?.let { runCatching { wm?.removeView(it) } }
         view = null
     }
 
-    private fun button(label: String, primary: Boolean) = Button(ctx).apply {
+    private fun chip(label: String) = Button(ctx).apply {
         text = label
-        textSize = 20f
+        textSize = 15f
         isAllCaps = false
-        typeface = Typeface.DEFAULT_BOLD
         isFocusable = true
         stateListAnimator = null
-        setTextColor(if (primary) Color.BLACK else Color.WHITE)
-        background = pill(primary, false)
+        setPadding(0, 0, 0, 0)
+        setTextColor(textPrimary)
+        background = chipBg(false)
         setOnFocusChangeListener { v, f ->
-            v.background = pill(primary, f)
-            v.animate().scaleX(if (f) 1.04f else 1f).scaleY(if (f) 1.04f else 1f).setDuration(120).start()
+            v.background = chipBg(f)
+            (v as Button).setTextColor(if (f) focusText else textPrimary)
         }
     }
 
-    private fun pill(primary: Boolean, focused: Boolean) = GradientDrawable().apply {
-        cornerRadius = dp(14).toFloat()
-        setColor(if (primary) Color.WHITE else Color.parseColor(if (focused) "#3A3A46" else "#26262E"))
-        if (focused) setStroke(dp(3), if (primary) red else Color.WHITE)
+    private fun chipBg(focused: Boolean) = GradientDrawable().apply {
+        cornerRadius = dp(4).toFloat()
+        setColor(if (focused) focusBg else chipBg)
     }
 
-    private fun text(s: String, size: Float, color: Int, bold: Boolean = false) = TextView(ctx).apply {
-        text = s; textSize = size; setTextColor(color); if (bold) typeface = Typeface.DEFAULT_BOLD
-    }
-
-    private fun fmt(sec: Double): String {
-        val t = sec.toLong(); val h = t / 3600; val m = (t % 3600) / 60; val s = t % 60
-        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+    private fun text(s: String, size: Float, color: Int) = TextView(ctx).apply {
+        text = s; textSize = size; setTextColor(color)
     }
 
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics).toInt()
 
-    companion object { private const val TIMEOUT_MS = 60_000L }
+    companion object { private const val TIMEOUT_MS = 30_000L }
 }

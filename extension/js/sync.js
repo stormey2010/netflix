@@ -135,6 +135,12 @@ const ncSync = {
       this.sendPlayPause(true);
       return;
     }
+    // Following a TV: the TV is the clock. Automatic position changes made here
+    // (catch-up jumps, intro handling, speed nudges) must never move the TV.
+    if (ncFollower.active() || ncLobby.isOpen()) {
+      if (['sync_segment', 'sync_segment_clear', 'sync_speed', 'sync_align'].includes(command)) return;
+      if (command === 'sync_seek' && (Date.now() - ncFollower.lastSeekAt < 8000 || ncLobby.isOpen())) return;
+    }
     const payload = {
       command,
       seconds: Math.round(Number(seconds) * 1000) / 1000,
@@ -254,6 +260,7 @@ const ncSync = {
 
     video.addEventListener('play', () => {
       if (!this.sessionEnabled) return;
+      ncLobby.hidePaused();
       ncTelemetry.push({ action: 'video_play', instant: true });
       if (ncPlayer.wasRemote('play')) {
         this.lastPaused = false;
@@ -283,6 +290,7 @@ const ncSync = {
       this.holdPause(1500);
       ncPlayer.cancelSoftSync();
       this.sendPlayPause(true);
+      if (document.visibilityState === 'visible') ncLobby.showPaused(null);
     });
 
     video.addEventListener('seeking', () => {
@@ -487,8 +495,13 @@ const ncSync = {
       : document.visibilityState !== 'visible') return false;
     // Provider failures and commands stay isolated. Never apply Netflix's
     // timestamp to a Disney+, Hulu, Prime, Peacock, or YouTube tab.
-    if (data?.service && data.service !== ncProviderKey()) return false;
-    if (data?.media_id && ncGetMediaId() && data.media_id !== ncGetMediaId()) return false;
+    // Play/pause always apply, even across services (Netflix on TV, Hulu here).
+    // Anything position-based only applies to the same title.
+    const transport = ['play', 'pause', 'sync_play', 'sync_pause'].includes(data?.command);
+    if (!transport) {
+      if (data?.service && data.service !== ncProviderKey()) return false;
+      if (data?.media_id && ncGetMediaId() && data.media_id !== ncGetMediaId()) return false;
+    }
     if (data.source_user && ncUser.current && data.source_user === ncUser.current) {
       return false;
     }
@@ -533,6 +546,10 @@ const ncSync = {
 
   handleCommand(data) {
     if (!this.sessionEnabled) return;
+    if (typeof data.command === 'string' && data.command.startsWith('lobby_')) {
+      ncLobby.handle(data);
+      return;
+    }
     // TV position heartbeat -> fine alignment (Chrome follows the TV clock).
     if (data.command === 'tick') {
       if (data.source_user !== ncUser.current && ncProviderKey() === (data.service || ncProviderKey())) ncFollower.onTick(data);
@@ -543,8 +560,8 @@ const ncSync = {
     // and let the ticks align us; a TV seek is a real jump.
     if (data.source_kind === 'tv') {
       const c = data.command;
-      if (c === 'play' || c === 'sync_play') { ncPlayer.remotePlay(null); ncNotifications.showNote(`${data.source_user} played`, 1200); return; }
-      if (c === 'pause' || c === 'sync_pause') { ncPlayer.remotePause(null); ncNotifications.showNote(`${data.source_user} paused`, 1200); return; }
+      if (c === 'play' || c === 'sync_play') { ncLobby.hidePaused(); ncPlayer.remotePlay(null); return; }
+      if (c === 'pause' || c === 'sync_pause') { ncPlayer.remotePause(null); ncLobby.showPaused(data.source_user || 'Partner'); return; }
       if (c === 'seek' && Number.isFinite(data.seconds)) {
         ncFollower.lastSeekAt = Date.now();
         ncPlayer.remoteSeek(this.compensatedSeconds(data, data.paused === false), { force: true });
@@ -740,6 +757,7 @@ const ncDriftChecker = {
   },
 
   async checkBehind() {
+    if (ncFollower.active()) return; // the TV is the clock
     if (typeof ncSession !== 'undefined' && !ncSession.isActive()) return;
     const data = await this._fetchDrift();
     if (!data || data.status !== 'behind') return;
@@ -761,6 +779,7 @@ const ncDriftChecker = {
   },
 
   async checkAhead() {
+    if (ncFollower.active()) return; // the TV is the clock
     if (typeof ncSession !== 'undefined' && !ncSession.isActive()) return;
     const data = await this._fetchDrift();
     if (!data || data.status !== 'ahead' || data.drift <= NC_CONFIG.DRIFT_THRESHOLD_S) return;

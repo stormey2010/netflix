@@ -30,8 +30,8 @@ object InviteNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val n = Notification.Builder(ctx, CH)
-            .setContentTitle("Watch party invite")
-            .setContentText("$from invited you to watch $title")
+            .setContentTitle("Netflix Connect")
+            .setContentText("$from invited you to start watching")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentIntent(pi)
             .setAutoCancel(true)

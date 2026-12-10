@@ -326,6 +326,7 @@ const ncPlayer = {
  * alignment: small drift -> nudge playbackRate (±10%), big drift -> jump.
  */
 const ncFollower = {
+  lastTick: null,
   lastTickAt: 0,
   lastLocalAt: 0,
   lastSeekAt: 0,
@@ -341,7 +342,12 @@ const ncFollower = {
     return Date.now() - this.lastTickAt < 4000;
   },
 
-  _setRate(v, rate) {
+  _setRate(v, rate, { ease = true } = {}) {
+    // Ease toward the new speed (max 0.02 per tick) so changes are inaudible.
+    if (ease) {
+      const cur = v.playbackRate || 1;
+      rate = cur + Math.max(-0.02, Math.min(0.02, rate - cur));
+    }
     rate = Math.round(rate * 100) / 100;
     if (Math.abs(v.playbackRate - rate) < 0.005) return;
     ncPlayer._mark('rate');
@@ -349,10 +355,15 @@ const ncFollower = {
   },
 
   onTick(data) {
+    // A hidden/background tab must not be resumed or nudged by the TV.
+    const visible = typeof ncTabActivity !== 'undefined' ? ncTabActivity.isActive() : document.visibilityState === 'visible';
+    if (!visible) return;
     const v = ncGetVideo();
     if (!v || !Number.isFinite(data.seconds)) return;
     if (data.media_id && ncGetMediaId() && data.media_id !== ncGetMediaId()) return;
+    this.lastTick = data;
     this.lastTickAt = Date.now();
+    if (typeof ncLobby !== 'undefined' && ncLobby.isOpen()) return; // host decides where to start
     this._armWatchdog();
     ncPlayer.cancelSoftSync({ restoreRate: false });
 
@@ -372,7 +383,7 @@ const ncFollower = {
     }
 
     if (tvPaused || v.paused || v.seeking || v.readyState < 2) {
-      this._setRate(v, 1);
+      this._setRate(v, 1, { ease: false });
       return;
     }
     if (sinceLocal < C.FOLLOW_LOCAL_GRACE_MS) return; // user just seeked here; TV is catching up
@@ -384,7 +395,7 @@ const ncFollower = {
     if (Math.abs(drift) > C.FOLLOW_HARD_S) {
       if (Date.now() - this.lastSeekAt < C.FOLLOW_SEEK_COOLDOWN_MS) return;
       this.lastSeekAt = Date.now();
-      this._setRate(v, 1);
+      this._setRate(v, 1, { ease: false });
       ncPlayer._hardSeek(target + C.FOLLOW_SEEK_LEAD_S);
       console.log(`[Netflix Connect] Follow: jumped ${drift.toFixed(2)}s to match TV`);
       return;
@@ -402,7 +413,7 @@ const ncFollower = {
     clearTimeout(this._watchdog);
     this._watchdog = setTimeout(() => {
       const v = ncGetVideo();
-      if (v) this._setRate(v, 1);
+      if (v) this._setRate(v, 1, { ease: false });
     }, 4000);
   },
 };

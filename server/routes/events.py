@@ -159,7 +159,7 @@ async def event_socket(websocket: WebSocket, channels: str = ""):
                     "command", "seconds", "playback_rate", "skip_type",
                     "segment", "soft", "paused", "rate", "event_id",
                     "stream_id", "seq", "client_sent_ms", "resume",
-                    "service", "media_id",
+                    "service", "media_id", "title", "duration", "choice",
                 }
                 and value is not None
             }

@@ -93,6 +93,7 @@
         "js/sync.js",
         "js/navigation.js",
         "js/notifications.js",
+        "js/lobby.js",
         "js/share-button.js",
         "js/injector.js",
         "js/session.js",

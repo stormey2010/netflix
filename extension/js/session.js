@@ -39,6 +39,8 @@ const ncSession = {
 
     ncTelemetry.start();
     ncDriftChecker.start();
+    ncLobby.watch();
+    setTimeout(() => ncLobby.maybeOpen(), 1500);
     ncNotifications.enterConnectedUi(partner);
   },
 
@@ -55,6 +57,7 @@ const ncSession = {
       new CustomEvent('nc-session', { detail: { active: false }, bubbles: true })
     );
 
+    ncLobby.stopWatching();
     ncSync.setEnabled(false);
     ncShareButton.setEnabled(false);
     ncNavigation.setEnabled(false);

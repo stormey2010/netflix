@@ -48,6 +48,12 @@ object Prefs {
         get() = plain.getString("server_url", DEFAULT_SERVER) ?: DEFAULT_SERVER
         set(v) = plain.edit().putString("server_url", v.trimEnd('/')).apply().let { }
 
+    /** Title the TV last opened for the session (survives app restarts/updates). */
+    var lastWatchId: String?
+        get() = plain.getString("last_watch_id", null)
+        set(v) = plain.edit().putString("last_watch_id", v).putLong("last_watch_at", System.currentTimeMillis()).apply().let { }
+    val lastWatchAt: Long get() = plain.getLong("last_watch_at", 0L)
+
     var deviceId: String?
         get() = plain.getString("device_id", null)
         set(v) = plain.edit().putString("device_id", v).apply().let { }

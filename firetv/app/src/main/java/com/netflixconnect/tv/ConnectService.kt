@@ -21,6 +21,7 @@ class ConnectService : Service() {
     override fun onCreate() {
         super.onCreate()
         inviteOverlay = InviteOverlay(this)
+        TvOverlay.init(this)
         SessionMonitor.onLocalSync = { body -> socket?.send(body.toString()) }
     }
 
@@ -108,7 +109,11 @@ class ConnectService : Service() {
                 val token = Prefs.token ?: return@Thread
                 ApiClient.inviteAccept(token)
                 val watch = payload.optJSONObject("watch")
-                if (watch != null) {
+                val id = watch?.optString("watch_id")?.ifBlank { null } ?: watch?.optString("media_id")?.ifBlank { null }
+                if (watch != null && watch.optString("service", "netflix") == "netflix" && id != null) {
+                    // Load it paused and wait for the host to pick where to start.
+                    main.post { SessionMonitor.enterLobby(id, watch.optString("title").ifBlank { null }, payload.optString("from").ifBlank { null }) }
+                } else if (watch != null) {
                     main.post { NetflixLauncher.launchWatch(this, watch) }
                 }
             } catch (e: Exception) {

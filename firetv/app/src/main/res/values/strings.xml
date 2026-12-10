@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="key_watcher_desc">Lets Netflix Connect notice the remote\'s play/pause button instantly so your partner pauses at the same moment. It only reads the play/pause buttons.</string>
+</resources>

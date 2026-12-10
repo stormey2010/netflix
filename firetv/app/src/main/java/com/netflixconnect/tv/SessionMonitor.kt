@@ -49,6 +49,10 @@ object SessionMonitor {
     fun start(ctx: Context) {
         appCtx = ctx.applicationContext
         if (started) return
+        // Remember what we were watching across restarts/updates (for 8 h).
+        if (launchedWatchId == null && System.currentTimeMillis() - Prefs.lastWatchAt < 8 * 3600_000L) {
+            launchedWatchId = Prefs.lastWatchId
+        }
         val m = ctx.getSystemService(MediaSessionManager::class.java)
         val comp = ComponentName(ctx, MediaListener::class.java)
         msm = m
@@ -82,6 +86,7 @@ object SessionMonitor {
 
     fun markLaunchedContent(watchId: String) {
         launchedWatchId = watchId
+        Prefs.lastWatchId = watchId
         launchAt = SystemClock.elapsedRealtime()
         previewAdvanceStart = 0
     }
@@ -139,8 +144,17 @@ object SessionMonitor {
             return
         }
         prev = s
+        if (lobbyActive) {
+            if (lobbyReady && s?.state == PlaybackState.STATE_PLAYING) controller?.transportControls?.pause()
+            return
+        }
+        if (kind == "seek" && now < expectSeekUntil) { expectSeekUntil = 0; return } // landing of a seek we were told to do
         if (now < suppressUntil) return
         if (!Prefs.syncEnabled) return
+        if (kind == "state_change" && s?.state == predictedState && now - predictedAt < 3000) {
+            predictedState = -1
+            return
+        }
         if (!isRealPlayback(s)) return
         val debounce = if (kind == "seek") 400L else 800L
         if (now - lastEmitAt < debounce && kind != "state_change") return
@@ -148,8 +162,49 @@ object SessionMonitor {
         emitLocalSync(s, kind)
     }
 
+    // ---- instant play/pause from the remote (KeyWatcher) ----
+    private var predictedState = -1
+    private var predictedAt = 0L
+
+    /** Returns true to swallow the key. */
+    fun onRemoteKey(keyCode: Int): Boolean {
+        if (lobbyActive) return true // only the host starts playback
+        if (TvOverlay.mode == TvOverlay.Mode.PAUSED) { resumeFromOverlay(); return true }
+        val c = controller ?: return false
+        if (c.packageName != NetflixLauncher.NETFLIX || launchedWatchId == null) return false
+        val s = c.playbackState ?: return false
+        if (!Prefs.syncEnabled || !isRealPlayback(s)) return false
+        val now = SystemClock.elapsedRealtime()
+        if (now < suppressUntil || now - launchAt < 15_000) return false
+        val playing = s.state == PlaybackState.STATE_PLAYING
+        val willPause = when (keyCode) {
+            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> if (playing) true else return false
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> if (!playing) false else return false
+            else -> playing // PLAY_PAUSE toggles
+        }
+        predictedState = if (willPause) PlaybackState.STATE_PAUSED else PlaybackState.STATE_PLAYING
+        predictedAt = now
+        lastEmitAt = now
+        val pos = estimatedPosition() ?: s.position
+        AppLog.d(TAG, "key ${if (willPause) "pause" else "play"} @ ${pos / 1000.0}")
+        onLocalSync?.invoke(
+            JSONObject()
+                .put("type", "sync")
+                .put("command", if (willPause) "pause" else "play")
+                .put("seconds", pos / 1000.0)
+                .put("paused", willPause)
+                .put("service", "netflix")
+                .put("media_id", launchedWatchId)
+                .put("event_id", UUID.randomUUID().toString())
+        )
+        if (willPause) TvOverlay.showPaused(null, currentTitle, pos) { resumeFromOverlay() }
+        else TvOverlay.hideIf(TvOverlay.Mode.PAUSED)
+        return false
+    }
+
     private fun isRealPlayback(s: PlaybackState?): Boolean {
         if (s == null) return false
+        if (launchedWatchId != null && s.state == PlaybackState.STATE_PLAYING && s.position > 60_000) return true
         if (launchAt > 0 && SystemClock.elapsedRealtime() - launchAt < 120_000) return true
         if (s.state == PlaybackState.STATE_PLAYING) {
             val pos = s.position
@@ -168,6 +223,7 @@ object SessionMonitor {
     }
 
     private fun emitLocalSync(s: PlaybackState?, kind: String) {
+        if (lobbyActive) return
         // While we're opening a title for the partner (and doing the initial seek),
         // don't broadcast Netflix's startup states (e.g. "play @ 0s") back to them.
         if (SystemClock.elapsedRealtime() - launchAt < 15_000) return
@@ -188,6 +244,9 @@ object SessionMonitor {
             .put("service", service)
             .apply { launchedWatchId?.let { put("media_id", it) } }
             .put("event_id", UUID.randomUUID().toString())
+        if (cmd != "seek") AppLog.d(TAG, "emit $cmd @ ${"%.1f".format(seconds)}")
+        if (cmd == "pause") TvOverlay.showPaused(null, currentTitle, (seconds * 1000).toLong()) { resumeFromOverlay() }
+        if (cmd == "play") TvOverlay.hideIf(TvOverlay.Mode.PAUSED)
         onLocalSync?.invoke(body)
     }
 
@@ -200,41 +259,43 @@ object SessionMonitor {
     fun applyRemoteCommand(event: JSONObject) {
         if (!Prefs.syncEnabled) return
         var cmd = event.optString("command")
+        if (cmd.startsWith("lobby_")) { onLobbyMessage(event); return }
         when (cmd) {
             "tick" -> return
             "sync_pause" -> cmd = "pause"
             "sync_play" -> cmd = "play"
             "sync_seek", "sync_skip" -> cmd = "seek"
+            "sync_tab_away" -> cmd = "pause"   // Chrome tab hidden -> pause here too
+            "sync_tab_back" -> if (event.optBoolean("resume")) cmd = "play" else return
             "align", "sync_align" -> return // Chrome follows the TV, not the other way round
         }
         val seconds = event.optDouble("seconds", Double.NaN)
-        // Partner is playing a different title (or Netflix isn't on it yet): open it on the TV.
-        val service = event.optString("service")
-        val mediaId = event.optString("media_id")
-        if (service == "netflix" && mediaId.isNotBlank() && mediaId != launchedWatchId && cmd != "pause") {
-            val ctx = appCtx
-            if (ctx != null) {
-                AppLog.i(TAG, "Partner is on netflix:$mediaId -> opening it")
-                val watch = JSONObject().put("service", "netflix").put("watch_id", mediaId)
-                if (!seconds.isNaN()) watch.put("position_s", seconds)
-                NetflixLauncher.launchWatch(ctx, watch)
-                return
-            }
-        }
-        val toleranceMs = (Prefs.driftToleranceS * 1000).toLong()
+        // Play/pause apply to whatever is playing here, even a different service.
+        // Opening titles is handled by followNav (when Chrome opens something).
+        val sameTitle = event.optString("media_id").let { it.isBlank() || it == launchedWatchId }
+        if (cmd == "seek" && !sameTitle) return
         val source = "remote"
         suppressEcho()
         // Chrome does the fine alignment (it can change speed; the TV can't).
         // The TV only jumps when the gap is big, e.g. Chrome resumed somewhere else.
-        val bigGapMs = maxOf((Prefs.driftToleranceS * 1000).toLong(), 10_000L)
+        val by = event.optString("source_user").ifBlank { partnerName() }
+        if (lobbyActive) {
+            // Host pressed play in the browser instead of "Start": treat it as start from their spot.
+            if (cmd == "play" && !seconds.isNaN()) startFromLobby(seconds, "host")
+            return
+        }
         when (cmd) {
-            "pause" -> commandPause(source)
+            "pause" -> {
+                commandPause(source)
+                TvOverlay.showPaused(by, currentTitle, estimatedPosition()) { resumeFromOverlay() }
+            }
             "play" -> {
-                if (!seconds.isNaN()) alignIfDrift(seconds, bigGapMs, source)
+                TvOverlay.hideIf(TvOverlay.Mode.PAUSED)
                 commandPlay(source)
             }
             "seek" -> if (!seconds.isNaN()) {
                 suppressEcho(2500)
+                expectSeekUntil = SystemClock.elapsedRealtime() + 10_000
                 // Netflix on Fire TV lands ~0-4.6 s early; aim a bit ahead.
                 commandSeekMs((seconds * 1000).toLong() + SEEK_LEAD_MS, source)
             }
@@ -247,13 +308,134 @@ object SessionMonitor {
     fun followNav(event: JSONObject) {
         if (!Prefs.syncEnabled || event.optString("action") != "navigate") return
         val mediaId = event.optString("media_id")
-        if (event.optString("service") != "netflix" || mediaId.isBlank() || mediaId == launchedWatchId) return
-        val ctx = appCtx ?: return
+        if (event.optString("service") != "netflix" || mediaId.isBlank()) return
+        // Already on it? Only if Netflix is actually showing that title right now.
+        val st = controller?.takeIf { it.packageName == NetflixLauncher.NETFLIX }?.playbackState?.state
+        val onIt = mediaId == launchedWatchId &&
+            (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_PAUSED || st == PlaybackState.STATE_BUFFERING)
+        if (onIt) return
         AppLog.i(TAG, "Following partner to netflix:$mediaId")
-        val watch = JSONObject().put("service", "netflix").put("watch_id", mediaId)
-        val secs = event.optDouble("seconds", Double.NaN)
-        if (!secs.isNaN() && secs > 5) watch.put("position_s", secs)
-        NetflixLauncher.launchWatch(ctx, watch)
+        enterLobby(mediaId, null, null)
+    }
+
+    // ---- lobby: both sides load the title paused; the host picks where to start ----
+    var lobbyActive = false; private set
+    private var lobbyReady = false
+    private var lobbyMedia: String? = null
+    private var lobbyPoll: Runnable? = null
+    var currentTitle: String? = null
+    private var expectSeekUntil = 0L
+
+    fun partnerName(): String = when (Prefs.userName) { "Parker" -> "Emily"; "Emily" -> "Parker"; else -> "your partner" }
+
+    fun enterLobby(mediaId: String, title: String?, host: String?) {
+        val ctx = appCtx ?: return
+        if (!title.isNullOrBlank()) currentTitle = title
+        val hostName = host?.takeIf { it.isNotBlank() } ?: partnerName()
+        if (lobbyActive && lobbyMedia == mediaId) {
+            TvOverlay.showWaiting(hostName, currentTitle)
+            if (lobbyReady) sendLobbyReady()
+            return
+        }
+        if (lobbyMedia != mediaId && title.isNullOrBlank()) currentTitle = null
+        val st = controller?.takeIf { it.packageName == NetflixLauncher.NETFLIX }?.playbackState?.state
+        val onIt = mediaId == launchedWatchId &&
+            (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_PAUSED || st == PlaybackState.STATE_BUFFERING)
+        lobbyActive = true
+        lobbyReady = false
+        lobbyMedia = mediaId
+        TvOverlay.showWaiting(hostName, currentTitle)
+        markLaunchedContent(mediaId)
+        if (!onIt) NetflixLauncher.launchWatch(ctx, JSONObject().put("service", "netflix").put("watch_id", mediaId))
+        AppLog.i(TAG, "Lobby for netflix:$mediaId (already open: $onIt)")
+
+        // Wait until Netflix is actually on the title, then hold it paused there.
+        val started = SystemClock.elapsedRealtime()
+        val minWait = if (onIt) 0L else 12_000L
+        var sawPlaying = onIt
+        lobbyPoll?.let { main.removeCallbacks(it) }
+        lobbyPoll = object : Runnable {
+            override fun run() {
+                if (!lobbyActive || lobbyMedia != mediaId) return
+                val c = controller
+                val s = c?.playbackState
+                val waited = SystemClock.elapsedRealtime() - started
+                if (c?.packageName == NetflixLauncher.NETFLIX && s != null && waited >= minWait) {
+                    if (s.state == PlaybackState.STATE_PLAYING) {
+                        sawPlaying = true
+                        suppressEcho(1500)
+                        c.transportControls.pause()
+                    } else if (s.state == PlaybackState.STATE_PAUSED && sawPlaying) {
+                        lobbyReady = true
+                        sendLobbyReady()
+                        return
+                    }
+                }
+                if (waited > 180_000) { AppLog.w(TAG, "Lobby: Netflix never got ready"); return }
+                main.postDelayed(this, 400)
+            }
+        }
+        main.postDelayed(lobbyPoll!!, 300)
+    }
+
+    private fun sendLobbyReady() {
+        val pos = controller?.playbackState?.position ?: return
+        AppLog.i(TAG, "Lobby ready at ${pos / 1000}s")
+        onLocalSync?.invoke(
+            JSONObject().put("type", "sync").put("command", "lobby_ready")
+                .put("seconds", pos / 1000.0).put("paused", true)
+                .put("service", "netflix").put("media_id", lobbyMedia)
+                .put("event_id", UUID.randomUUID().toString())
+        )
+    }
+
+    private fun onLobbyMessage(event: JSONObject) {
+        when (event.optString("command")) {
+            "lobby_open" -> {
+                val id = event.optString("media_id")
+                if (id.isNotBlank()) enterLobby(id, event.optString("title").takeIf { it.isNotBlank() }, event.optString("source_user"))
+            }
+            "lobby_start" -> startFromLobby(event.optDouble("seconds", Double.NaN), event.optString("choice"))
+            "lobby_cancel" -> exitLobby()
+        }
+    }
+
+    private fun startFromLobby(seconds: Double, choice: String) {
+        if (!lobbyActive) return
+        exitLobby()
+        // Allow emits/ticks right away (we're past the launch).
+        launchAt = SystemClock.elapsedRealtime() - 20_000
+        suppressEcho(2500)
+        if (choice == "host" && !seconds.isNaN()) {
+            expectSeekUntil = SystemClock.elapsedRealtime() + 10_000
+            commandSeekMs((seconds * 1000).toLong() + SEEK_LEAD_MS, "lobby")
+        }
+        commandPlay("lobby")
+        AppLog.i(TAG, "Lobby start: choice=$choice at ${seconds}s")
+    }
+
+    private fun exitLobby() {
+        lobbyActive = false
+        lobbyReady = false
+        lobbyPoll?.let { main.removeCallbacks(it) }
+        TvOverlay.hideIf(TvOverlay.Mode.WAITING)
+    }
+
+    /** Resume button on the pause screen (or ⏯ while it's showing). */
+    fun resumeFromOverlay() {
+        val now = SystemClock.elapsedRealtime()
+        predictedState = PlaybackState.STATE_PLAYING
+        predictedAt = now
+        lastEmitAt = now
+        TvOverlay.hideIf(TvOverlay.Mode.PAUSED)
+        val pos = estimatedPosition() ?: 0L
+        onLocalSync?.invoke(
+            JSONObject().put("type", "sync").put("command", "play")
+                .put("seconds", pos / 1000.0).put("paused", false)
+                .put("service", "netflix").apply { launchedWatchId?.let { put("media_id", it) } }
+                .put("event_id", UUID.randomUUID().toString())
+        )
+        commandPlay("overlay")
     }
 
     // ---- position heartbeat: lets Chrome match the TV's clock precisely ----
@@ -271,7 +453,7 @@ object SessionMonitor {
         val id = launchedWatchId ?: return
         val s = c.playbackState ?: return
         val now = SystemClock.elapsedRealtime()
-        if (now < suppressUntil || now - launchAt < 6_000) return
+        if (lobbyActive || now < suppressUntil || now - launchAt < 6_000) return
         if (!isRealPlayback(s)) return
         if (s.state != PlaybackState.STATE_PLAYING && s.state != PlaybackState.STATE_PAUSED) return
         val pos = estimatedPosition() ?: return
