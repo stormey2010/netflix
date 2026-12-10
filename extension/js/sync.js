@@ -147,10 +147,12 @@ const ncSync = {
     this.lastOutbound = { command, seconds: payload.seconds, at: now };
     console.log(`[Netflix Connect] Sync out: ${command} @ ${payload.seconds}s`, extra);
 
-    const wrap = ncStream.wrapSync || ncStream.wrapSync;
-    const sendWs = ncStream.sendSync || ncStream.sendSync;
-    const envelope = typeof wrap === 'function' ? wrap.call(ncStream, payload) : payload;
-    const viaWs = typeof sendWs === 'function' ? sendWs.call(ncStream, envelope) : false;
+    const envelope = typeof ncStream.wrapSync === 'function'
+      ? await ncStream.wrapSync(payload)
+      : payload;
+    const viaWs = typeof ncStream.sendSync === 'function'
+      ? await ncStream.sendSync(envelope)
+      : false;
     if (viaWs && command !== 'sync_seek' && command !== 'sync_skip') return;
     try {
       await ncPost(NC_CONFIG.ENDPOINTS.SYNC, envelope);
@@ -467,6 +469,12 @@ const ncSync = {
   // === Inbound ============================================================
 
   acceptCommand(data) {
+    // Only the visible service tab may apply remote playback commands. The
+    // hidden tab pauses locally on visibility change, but must not also act on
+    // dashboard or partner commands intended for the active tab.
+    if (typeof ncTabActivity !== 'undefined'
+      ? !ncTabActivity.isActive()
+      : document.visibilityState !== 'visible') return false;
     // Provider failures and commands stay isolated. Never apply Netflix's
     // timestamp to a Disney+, Hulu, Prime, Peacock, or YouTube tab.
     if (data?.service && data.service !== ncProviderKey()) return false;
@@ -698,9 +706,7 @@ const ncDriftChecker = {
     if (ncGetPageType() !== 'watch') return null;
     if (ncPlayer.softSyncActive()) return null;
     try {
-      return await ncGet(
-        `${NC_CONFIG.ENDPOINTS.SYNC_DRIFT}?user=${encodeURIComponent(ncUser.current)}`
-      );
+      return await ncGet(NC_CONFIG.ENDPOINTS.SYNC_DRIFT);
     } catch {
       return null;
     }

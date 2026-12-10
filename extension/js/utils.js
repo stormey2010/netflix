@@ -109,74 +109,33 @@ function ncDeferredCall(fn) {
   }
 }
 
-// === Networking ===
+// === Networking (proxied via background — no token in content scripts) ===
+
+function ncApiRequest(url, method, body) {
+  return new Promise((resolve, reject) => {
+    chrome.runtime.sendMessage(
+      { type: 'nc.api.request', url, method, body },
+      (response) => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message));
+          return;
+        }
+        if (!response?.ok) {
+          reject(new Error(response?.error || `HTTP ${response?.status || 0}`));
+          return;
+        }
+        resolve(response.json);
+      },
+    );
+  });
+}
 
 async function ncPost(endpoint, data) {
-  const response = await fetch(ncWithApiKey(endpoint), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-API-Key': NC_CONFIG.API_KEY,
-    },
-    body: JSON.stringify(data),
-  });
-  return response.json();
+  return ncApiRequest(endpoint, 'POST', data);
 }
 
 async function ncGet(endpoint) {
-  const response = await fetch(ncWithApiKey(endpoint), {
-    headers: { 'X-API-Key': NC_CONFIG.API_KEY },
-  });
-  if (!response.ok) throw new Error(`GET ${endpoint} -> ${response.status}`);
-  return response.json();
-}
-
-// SSE factory with exponential-backoff reconnect.
-function ncCreateSSE(url, onMessage, options = {}) {
-  const state = { source: null, retryMs: NC_CONFIG.INITIAL_RETRY_MS, stopped: false };
-
-  function connect() {
-    if (state.stopped) return;
-    if (state.source) {
-      state.source.close();
-      state.source = null;
-    }
-
-    const es = new EventSource(ncWithApiKey(url));
-    state.source = es;
-
-    es.onopen = () => {
-      state.retryMs = NC_CONFIG.INITIAL_RETRY_MS;
-      if (options.onOpen) options.onOpen();
-    };
-
-    es.onmessage = (ev) => {
-      try {
-        onMessage(JSON.parse(ev.data || '{}'));
-      } catch {}
-    };
-
-    es.onerror = () => {
-      es.close();
-      state.source = null;
-      if (state.stopped) return;
-      const delay = Math.min(state.retryMs, NC_CONFIG.MAX_RETRY_MS);
-      state.retryMs = Math.min(state.retryMs * 2, NC_CONFIG.MAX_RETRY_MS);
-      setTimeout(connect, delay);
-    };
-  }
-
-  return {
-    start: connect,
-    stop: () => {
-      state.stopped = true;
-      if (state.source) {
-        state.source.close();
-        state.source = null;
-      }
-    },
-    isConnected: () => state.source?.readyState === EventSource.OPEN,
-  };
+  return ncApiRequest(endpoint, 'GET');
 }
 
 // === Unified ticker ===

@@ -1,6 +1,6 @@
 /**
  * Netflix Connect - Setup
- * Profile picker + macOS updater controls (protocol v4 sequencing).
+ * Device pairing + macOS updater controls.
  */
 
 const AVATAR_GRADIENTS = [
@@ -10,39 +10,108 @@ const AVATAR_GRADIENTS = [
 
 const $ = (id) => document.getElementById(id);
 
-function buildProfiles(selectedUser) {
-  const container = $('profiles');
-  container.innerHTML = '';
+let pairPollTimer = null;
+let pairContext = null;
 
-  NC_CONFIG.USERS.forEach((name) => {
-    const btn = document.createElement('button');
-    btn.className = 'profile' + (name === selectedUser ? ' selected' : '');
-    btn.innerHTML = `
-      <div class="profile-avatar">${name[0]}</div>
-      <span class="profile-name">${name}</span>
-    `;
-    btn.addEventListener('click', () => selectUser(name));
-    container.appendChild(btn);
-  });
+function showPairError(msg) {
+  const el = $('pairError');
+  if (!msg) {
+    el.classList.remove('visible');
+    el.textContent = '';
+    return;
+  }
+  el.textContent = msg;
+  el.classList.add('visible');
 }
 
-async function selectUser(name) {
-  document.querySelectorAll('.profile').forEach((p) => {
-    p.classList.toggle('selected', p.querySelector('.profile-name').textContent === name);
-  });
+function stopPairPoll() {
+  if (pairPollTimer) {
+    clearInterval(pairPollTimer);
+    pairPollTimer = null;
+  }
+  pairContext = null;
+}
 
-  await chrome.storage.sync.set({ user: name });
+async function startPairing() {
+  stopPairPoll();
+  showPairError('');
+  const name = ($('deviceName').value || '').trim() || 'Chrome extension';
+  const btn = $('pairBtn');
+  btn.disabled = true;
 
-  setTimeout(() => {
-    const idx = NC_CONFIG.USERS.indexOf(name);
-    const partner = NC_CONFIG.USERS.find((u) => u !== name);
-    const avatar = $('successAvatar');
-    avatar.textContent = name[0];
-    avatar.style.background = AVATAR_GRADIENTS[Math.max(0, idx)];
-    $('successSub').textContent = `Ready to watch together with ${partner}`;
-    $('stage').classList.add('done');
-    $('success').classList.add('visible');
-  }, 250);
+  try {
+    const res = await fetch(NC_CONFIG.ENDPOINTS.PAIR_START, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'extension', name }),
+    });
+    if (!res.ok) throw new Error(`Could not start pairing (${res.status})`);
+    const data = await res.json();
+    pairContext = {
+      pair_id: data.pair_id,
+      poll_secret: data.poll_secret,
+      code: data.code,
+    };
+    await ncAuthWrite({ deviceName: name });
+
+    $('pairForm').style.display = 'none';
+    $('pairWaiting').classList.add('visible');
+    $('pairCode').textContent = data.code;
+    $('dashboardLink').href = NC_CONFIG.DASHBOARD_DEVICES_URL;
+    $('pairStatus').textContent = 'Waiting for approval…';
+
+    pairPollTimer = setInterval(() => pollPairing(), NC_CONFIG.PAIR_POLL_MS);
+    pollPairing();
+  } catch (e) {
+    showPairError(e.message || 'Pairing failed');
+    btn.disabled = false;
+  }
+}
+
+async function pollPairing() {
+  if (!pairContext) return;
+  try {
+    const res = await fetch(NC_CONFIG.ENDPOINTS.PAIR_POLL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pair_id: pairContext.pair_id,
+        poll_secret: pairContext.poll_secret,
+      }),
+    });
+    if (res.status === 404) {
+      stopPairPoll();
+      showPairError('Code expired — try again');
+      $('pairWaiting').classList.remove('visible');
+      $('pairForm').style.display = '';
+      $('pairBtn').disabled = false;
+      return;
+    }
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.status === 'pending') return;
+    if (data.status === 'approved' && data.token && data.user) {
+      stopPairPoll();
+      await ncAuthWrite({ token: data.token, user: data.user });
+      chrome.runtime.sendMessage({ type: 'nc.stream.start' });
+      showSuccess(data.user);
+    }
+  } catch {
+    $('pairStatus').textContent = 'Still waiting… (network hiccup)';
+  }
+}
+
+function showSuccess(user) {
+  const idx = NC_CONFIG.USERS.indexOf(user);
+  const partner = ncPartnerOf(user);
+  const avatar = $('successAvatar');
+  avatar.textContent = user[0];
+  avatar.style.background = AVATAR_GRADIENTS[Math.max(0, idx)];
+  $('successSub').textContent = partner
+    ? `Signed in as ${user} · watch with ${partner}`
+    : `Signed in as ${user}`;
+  $('stage').classList.add('done');
+  $('success').classList.add('visible');
 }
 
 function setUpdateUI({ label, detail, disabled }) {
@@ -151,7 +220,6 @@ async function runUpdate() {
     return;
   }
 
-  // Authoritative disk check again immediately before reload.
   const verify = await ncUpdaterStatus();
   if (!ncReloadSafe(verify)) {
     setUpdateUI({
@@ -196,8 +264,55 @@ async function setupUpdaterUI() {
 }
 
 $('closeBtn').addEventListener('click', () => window.close());
+$('pairBtn').addEventListener('click', () => startPairing());
 
-chrome.storage.sync.get(['user']).then((res) => {
-  buildProfiles(res.user || null);
-  setupUpdaterUI();
+// ---- Simple sign-in: pick a name + app password (one time) ----
+let chosenUser = null;
+const pwSync = () => { $('pwBtn').disabled = !(chosenUser && $('appPassword').value); };
+document.querySelectorAll('.who-btn').forEach((b) => b.addEventListener('click', () => {
+  chosenUser = b.dataset.user;
+  document.querySelectorAll('.who-btn').forEach((x) => x.classList.toggle('on', x === b));
+  $('appPassword').focus();
+  pwSync();
+}));
+$('appPassword').addEventListener('input', pwSync);
+$('appPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('pwBtn').disabled) $('pwBtn').click(); });
+$('useCode').addEventListener('click', (e) => {
+  e.preventDefault();
+  $('pwForm').style.display = 'none';
+  $('pairForm').style.display = '';
 });
+$('pwBtn').addEventListener('click', async () => {
+  const errEl = $('pwError');
+  errEl.classList.remove('visible');
+  $('pwBtn').disabled = true;
+  $('pwBtn').textContent = 'Signing in…';
+  try {
+    const res = await fetch(`${NC_API_BASE}/pair/password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'extension', name: `${chosenUser}'s browser`, user: chosenUser, password: $('appPassword').value }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(res.status === 401 ? 'Wrong password' : res.status === 429 ? 'Too many tries — wait 15 minutes' : (data.detail || 'Sign-in failed'));
+    $('appPassword').value = '';
+    await ncAuthWrite({ token: data.token, user: data.user });
+    chrome.runtime.sendMessage({ type: 'nc.stream.start' });
+    showSuccess(data.user);
+  } catch (e) {
+    errEl.textContent = e.message || 'Sign-in failed';
+    errEl.classList.add('visible');
+  } finally {
+    $('pwBtn').textContent = 'Sign in';
+    pwSync();
+  }
+});
+
+(async function init() {
+  const { token, user, deviceName } = await ncAuthRead();
+  if (deviceName && $('deviceName')) $('deviceName').value = deviceName;
+  if (token && user) {
+    showSuccess(user);
+  }
+  await setupUpdaterUI();
+})();

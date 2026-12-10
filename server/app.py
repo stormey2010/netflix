@@ -1,26 +1,26 @@
 """Netflix Connect Server - application entry point.
 
 FastAPI app that coordinates the watch-together experience between two users
-by relaying telemetry, playback sync, commands, and navigation state over a
-WebSocket-first unified event bus with SSE fallback.
+(browser extension + Fire TV app) over a WebSocket-first event bus with SSE
+fallback. Runs behind an always-on cloudflared sidecar; it is never exposed
+directly to the internet.
 """
 
-import re
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-# Allow absolute imports when running directly (python -m uvicorn app:app).
 _server_dir = Path(__file__).parent
 if str(_server_dir) not in sys.path:
     sys.path.insert(0, str(_server_dir))
 
 from config import settings
 from bus import bus
+import devices
 from routes import (
     commands_router,
     dashboard_router,
@@ -28,90 +28,78 @@ from routes import (
     invites_router,
     library_router,
     navigation_router,
+    pairing_router,
+    device_ops_router,
     sync_router,
     telemetry_router,
 )
-from routes.tunnel import router as tunnel_router
-from homeassistant import HomeAssistantBridge
-from tunnel import TunnelManager
 
 # ---------------------------------------------------------------------------
-# CORS
+# CORS: streaming sites (content script fetches) + our own extension IDs only.
+# Auth is a Bearer header, so cross-origin credentials (cookies) are never sent.
 # ---------------------------------------------------------------------------
 
-ALLOWED_ORIGINS = [
-    "https://www.netflix.com",
-    "https://netflix.com",
-    "https://netflix-api.faredrop.xyz",
-    "http://localhost:8767",
-]
-ALLOWED_ORIGIN_REGEX = (
-    r"(https://([a-z0-9-]+\.)?netflix\.com)"
-    r"|(chrome-extension://.+)"
-    r"|(http://localhost:8767)"
-    r"|(https://netflix-api\.faredrop\.xyz)"
-)
+_SITES = r"(netflix\.com|youtube\.com|primevideo\.com|amazon\.com|hulu\.com|peacocktv\.com|disneyplus\.com|max\.com)"
+_ext = "|".join(settings.extension_ids) or "(?!)"
+ALLOWED_ORIGIN_REGEX = rf"^https://([a-z0-9-]+\.)?{_SITES}$|^chrome-extension://({_ext})$"
 
-# ---------------------------------------------------------------------------
-# Lifespan - optional Cloudflare tunnel management
-# ---------------------------------------------------------------------------
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.tunnel_manager = TunnelManager(
-        token=settings.tunnel_token,
-        config_path=settings.tunnel_config_path,
-        tunnel_id=settings.tunnel_id,
-        max_hours=settings.tunnel_max_hours,
-    )
-    app.state.home_assistant_bridge = HomeAssistantBridge(
-        manager=app.state.tunnel_manager,
-        base_url=settings.home_assistant_url,
-        token=settings.home_assistant_token,
-        entity_id=settings.home_assistant_entity_id,
-    )
-    await app.state.home_assistant_bridge.start()
-    try:
-        yield
-    finally:
-        await app.state.home_assistant_bridge.stop()
-        await app.state.tunnel_manager.shutdown()
+    devices.init_devices_table()
+    from routes.device_ops import init_logs_table
+    init_logs_table()
+    yield
 
 
-# ---------------------------------------------------------------------------
-# Application
-# ---------------------------------------------------------------------------
-
-app = FastAPI(title="Netflix Connect API", version="1.1.0", lifespan=lifespan)
-
-
-class EnsureCORSOnErrorsMiddleware(BaseHTTPMiddleware):
-    """Guarantee CORS headers even on error/exception paths."""
-
-    async def dispatch(self, request: Request, call_next):
-        response = await call_next(request)
-        origin = request.headers.get("origin")
-        if origin and (
-            origin in ALLOWED_ORIGINS or re.match(ALLOWED_ORIGIN_REGEX, origin)
-        ):
-            response.headers.setdefault("Access-Control-Allow-Origin", origin)
-            response.headers.setdefault("Vary", "Origin")
-            response.headers.setdefault("Access-Control-Allow-Credentials", "true")
-        return response
+app = FastAPI(
+    title="Netflix Connect API",
+    version="2.0.0",
+    lifespan=lifespan,
+    docs_url=None if settings.production else "/docs",
+    redoc_url=None,
+    openapi_url=None if settings.production else "/openapi.json",
+)
 
 
-app.add_middleware(EnsureCORSOnErrorsMiddleware)
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    h = response.headers
+    h.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    h.setdefault("X-Content-Type-Options", "nosniff")
+    h.setdefault("X-Frame-Options", "DENY")
+    h.setdefault("Referrer-Policy", "no-referrer")
+    h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    h.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    if request.url.path.startswith("/dashboard"):
+        h.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        )
+        h.setdefault("Cache-Control", "no-store")
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=ALLOWED_ORIGINS,
     allow_origin_regex=ALLOWED_ORIGIN_REGEX,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    allow_credentials=True,
-    expose_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key"],
+    allow_credentials=False,
+    max_age=600,
+)
+
+_public_host = settings.public_origin.split("://", 1)[-1]
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=[_public_host, "localhost", "127.0.0.1", "app", "netflix-connect"],
 )
 
 for router in (
+    pairing_router,
+    device_ops_router,
     telemetry_router,
     sync_router,
     commands_router,
@@ -120,21 +108,16 @@ for router in (
     library_router,
     events_router,
     dashboard_router,
-    tunnel_router,
 ):
     app.include_router(router)
 
 
 @app.get("/health")
 async def health_check():
-    return {
-        "status": "ok",
-        "service": "netflix-connect",
-        "realtime_clients": bus.subscriber_count(),
-    }
+    return {"status": "ok"}
 
 
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host=settings.host, port=settings.port, reload=False)
+    uvicorn.run(app, host=settings.host, port=settings.port, reload=False, proxy_headers=True)

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Netflix Connect · Logs</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0b0f;--card:#14141a;--b:rgba(255,255,255,.08);--m:#8b8b95;--red:#ff5a5f;--amber:#f5b942}
+*{box-sizing:border-box;margin:0}body{font-family:system-ui,sans-serif;background:var(--bg);color:#f2f2f4;padding:20px 16px}
+main{max-width:1100px;margin:0 auto;display:grid;gap:14px}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+h1{font-size:22px;flex:1}a{color:var(--m)}select,input,button{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--b);background:#0f0f14;color:inherit}
+.log{background:var(--card);border:1px solid var(--b);border-radius:10px;padding:10px 12px;font:13px/1.45 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
+.meta{color:var(--m);font-size:12px;margin-bottom:4px}.E,.CRASH{border-left:3px solid var(--red)}.W{border-left:3px solid var(--amber)}
+.lv{font-weight:700}.E .lv,.CRASH .lv{color:var(--red)}.W .lv{color:var(--amber)}
+</style></head><body><main>
+<div class="row"><h1>Device logs</h1><a href="/dashboard/devices">Devices</a><a href="/dashboard">Dashboard</a></div>
+<div class="row"><select id="lv"><option value="errors">Errors &amp; crashes</option><option value="W">Warnings</option><option value="">Everything</option></select>
+<input id="q" placeholder="Search…"><button id="go">Refresh</button><label><input type="checkbox" id="auto" checked> auto</label></div>
+<div id="list"></div></main>
+<script>
+const $=id=>document.getElementById(id);
+async function load(){const p=new URLSearchParams({level:$('lv').value,q:$('q').value,limit:400});
+ const r=await fetch('/logs?'+p,{credentials:'same-origin'});if(!r.ok){$('list').textContent='Not logged in';return}
+ const {logs}=await r.json();const list=$('list');list.replaceChildren();
+ if(!logs.length){list.textContent='No logs yet.';return}
+ for(const l of logs){const d=document.createElement('div');d.className='log '+l.level;
+  const m=document.createElement('div');m.className='meta';
+  const lv=document.createElement('span');lv.className='lv';lv.textContent=l.level+' ';m.append(lv,
+   `${new Date((l.ts||l.received_at)*1000).toLocaleString()} · ${l.user||'?'} · ${l.device_name||''} · v${l.app_version||'?'} · ${l.tag||''}`);
+  d.append(m,document.createTextNode(l.msg));list.append(d)}}
+$('go').onclick=load;$('lv').onchange=load;$('q').onkeydown=e=>e.key==='Enter'&&load();
+setInterval(()=>$('auto').checked&&load(),15000);load();
+</script></body></html>

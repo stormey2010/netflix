@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 
-from auth import require_api_key
+from auth import Principal, require_api_key, require_principal
 from bus import bus
 from schemas import CommandPayload
 from state import partner_of, state, utcnow
@@ -86,7 +86,9 @@ def _pull_partner_to_page(payload: CommandPayload, target: str | None) -> bool:
 
 
 @router.post("/command")
-def send_command(payload: CommandPayload) -> dict[str, Any]:
+def send_command(payload: CommandPayload, principal: Principal = Depends(require_principal)) -> dict[str, Any]:
+    if principal.user:  # devices act as themselves; the dashboard may act for anyone
+        payload.source_user = principal.bind(payload.source_user)
     cmd = {k: v for k, v in payload.model_dump().items() if v is not None}
     target = payload.target_user
 

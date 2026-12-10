@@ -16,7 +16,15 @@
   ncUser.setupChangeListener();
 
   ncUser.load().then(() => {
+    if (!ncUser.current || ncUser.current === 'unknown') return;
     ncStream.start(); // needed for invite + connection events
+    // Report the current supported site for dashboard visibility without
+    // enabling partner navigation or playback control.
+    ncNavigation.startPassive();
+    // Telemetry is observation-only, so keep the dashboard informed even
+    // before a watch-together session is paired. Sync and player controls
+    // remain gated by ncSession.
+    ncTelemetry.start();
     console.log('[Netflix Connect] Ready as', ncUser.current, '(inactive on page)');
   });
 })();

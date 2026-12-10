@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 
-from auth import require_api_key
+from auth import Principal, require_api_key, require_principal
 from bus import bus
 from schemas import NavUpdatePayload
 from state import partner_of, state, utcnow, validate_user
@@ -41,6 +41,55 @@ def _sync_partner(payload: NavUpdatePayload, old: dict[str, Any]) -> None:
         != (old.get("service"), old.get("media_id") or old.get("watch_id"))
     )
     left_watching = payload.page_type != "watch" and old.get("page_type") == "watch"
+    switched_service = (
+        payload.page_type == "watch"
+        and old.get("page_type") == "watch"
+        and old.get("service")
+        and service
+        and old.get("service") != service
+    )
+
+    if switched_service:
+        # A provider switch is a session boundary. Do not navigate the partner
+        # into a different service, but pause the partner's current player so
+        # both users cannot continue watching different providers while still
+        # appearing connected.
+        partner_playback = state.playback.get(partner) or {}
+        partner_is_watching = (
+            partner_nav.get("page_type") == "watch"
+            or bool(partner_playback.get("watch_id"))
+        )
+        if partner_is_watching:
+            partner_service = partner_nav.get("service") or partner_playback.get("service")
+            partner_media_id = (
+                partner_nav.get("media_id")
+                or partner_nav.get("watch_id")
+                or partner_playback.get("media_id")
+                or partner_playback.get("watch_id")
+            )
+            pause = {
+                "command": "sync_pause",
+                "source_user": payload.user,
+                "origin": "provider_switch",
+            }
+            if partner_service:
+                pause["service"] = partner_service
+            if partner_media_id:
+                pause["media_id"] = partner_media_id
+            bus.publish("command", pause, target_user=partner)
+            partner_left = {
+                "command": "partner_left",
+                "source_user": payload.user,
+                "message": f"{payload.user} switched to {payload.service_name or service}",
+            }
+            if partner_service:
+                partner_left["service"] = partner_service
+            bus.publish("command", partner_left, target_user=partner)
+            print(
+                f"[NAV SYNC] {payload.user} switched providers "
+                f"({old.get('service')} -> {service}), pausing {partner}"
+            )
+        return
 
     if started_watching or switched_video:
         # A partner watching another provider is an independent playback
@@ -107,7 +156,8 @@ def _sync_partner(payload: NavUpdatePayload, old: dict[str, Any]) -> None:
 
 
 @router.post("/nav/update")
-def update_nav(payload: NavUpdatePayload) -> dict[str, Any]:
+def update_nav(payload: NavUpdatePayload, principal: Principal = Depends(require_principal)) -> dict[str, Any]:
+    payload.user = principal.bind(payload.user)
     try:
         validate_user(payload.user)
     except ValueError as e:

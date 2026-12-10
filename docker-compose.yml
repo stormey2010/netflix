@@ -1,51 +1,61 @@
+# Netflix Connect: API + always-on Cloudflare tunnel.
+# The API publishes NO host ports; it is reachable only through cloudflared
+# on an internal-only network. Secrets live in .env (never committed).
 services:
-  tunnel-credentials-init:
-    image: alpine:3.20
-    container_name: netflix-connect-tunnel-credentials-init
-    restart: "no"
-    volumes:
-      - ./cloudflared/e0196d18-f95b-46f8-9f68-f6fb7b21a8d4.json:/source/credentials.json:ro
-      - netflix-connect-tunnel-credentials:/target
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - >-
-        install -d -m 755 /target &&
-        cp /source/credentials.json /target/credentials.json &&
-        chmod 0444 /target/credentials.json
-
-  netflix-connect:
+  app:
     build: .
+    image: netflix-connect:2
     container_name: netflix-connect
     restart: unless-stopped
-    depends_on:
-      tunnel-credentials-init:
-        condition: service_completed_successfully
-    env_file:
-      - .env
+    env_file: .env
     environment:
+      NC_ENV: production
       NC_DB_PATH: /data/netflix_connect.db
-      NC_TUNNEL_CONFIG_PATH: /etc/cloudflared/config.yml
-      NC_TUNNEL_ID: e0196d18-f95b-46f8-9f68-f6fb7b21a8d4
-    ports:
-      - "192.168.42.30:8767:8767"
+      NC_PUBLIC_ORIGIN: https://netflix-api.faredrop.xyz
     volumes:
       - netflix-connect-data:/data
-      - netflix-connect-tunnel-credentials:/run/secrets:ro
-    networks:
-      - netflix-connect
+    networks: [internal]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8767/health', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8767/health', headers={'Host':'localhost'}), timeout=3)"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
 
+  cloudflared:
+    image: cloudflare/cloudflared:2025.11.1
+    container_name: netflix-connect-cloudflared
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "--config", "/etc/cloudflared/config.yml", "run"]
+    volumes:
+      - ./cloudflared/config.yml:/etc/cloudflared/config.yml:ro
+      - netflix-connect-tunnel-credentials:/run/secrets:ro
+    networks: [internal, egress]
+    depends_on:
+      app:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+
 networks:
-  netflix-connect:
-    name: netflix-connect
+  internal:
+    name: netflix-connect-internal
+    internal: true
+  egress:
+    name: netflix-connect-egress
 
 volumes:
   netflix-connect-data:
     name: netflix-connect-data
+    external: true
   netflix-connect-tunnel-credentials:
     name: netflix-connect-tunnel-credentials
+    external: true

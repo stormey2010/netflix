@@ -159,6 +159,11 @@
       display: none;
     }
     .netflix-hint.visible { display: block; }
+    .netflix-hint.current-tab {
+      background: rgba(45, 213, 115, 0.08);
+      border-color: rgba(45, 213, 115, 0.25);
+      color: var(--green);
+    }
 
     /* Lists */
     .list-container { max-height: 280px; overflow-y: auto; margin: -4px; padding: 4px; }
@@ -217,6 +222,57 @@
     }
     .stats-footer { text-align: center; font-size: 10.5px; color: var(--faint); margin-top: 12px; }
 
+    .panel {
+      margin-top: 16px;
+      padding: 14px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+    .panel-title {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: var(--faint);
+      margin-bottom: 10px;
+    }
+    .field-input {
+      width: 100%;
+      height: 38px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--text);
+      font: inherit;
+      padding: 0 10px;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+    }
+    .tv-lookup { font-size: 11.5px; color: var(--muted); margin-top: 8px; min-height: 16px; }
+    .btn-row.tv-approve { margin-top: 10px; }
+    .devices-empty { font-size: 11.5px; color: var(--faint); padding: 4px 0; }
+    .device-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .device-row:last-child { border-bottom: none; }
+    .device-revoke {
+      background: transparent;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      color: #ff7a81;
+      font: inherit;
+      font-size: 11px;
+      padding: 4px 8px;
+      cursor: pointer;
+    }
+
     /* Toast */
     .status-toast {
       position: fixed;
@@ -241,7 +297,7 @@
       <div class="header-title" id="userName">Streaming Connect</div>
       <div class="header-sub" id="hintText">Watch together</div>
     </div>
-    <button class="icon-btn" id="settingsBtn" title="Switch profile">
+    <button class="icon-btn" id="settingsBtn" title="Device settings">
       <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.61 3.61 0 0 1 8.4 12c0-1.98 1.62-3.6 3.6-3.6s3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
     </button>
   </div>
@@ -279,6 +335,20 @@
       <div class="netflix-hint" id="netflixHint">
         Open netflix.com in a tab for playback sync to work.
       </div>
+
+      <div class="panel">
+        <div class="panel-title">Link a TV</div>
+        <input id="tvCodeInput" class="field-input" type="text" maxlength="9" placeholder="ABCD-EFGH" autocomplete="off" />
+        <div class="tv-lookup" id="tvLookupResult"></div>
+        <div class="btn-row tv-approve" id="tvApproveRow" style="display:none;">
+          <button id="tvApproveBtn" class="btn primary" type="button">Approve</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">Your devices</div>
+        <div id="devicesContainer"><div class="devices-empty">Loading…</div></div>
+      </div>
     </div>
 
     <!-- Watchlist tab -->
@@ -306,6 +376,7 @@
   <div class="status-toast" id="status"></div>
 
   <script src="js/config.js"></script>
+  <script src="js/auth.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

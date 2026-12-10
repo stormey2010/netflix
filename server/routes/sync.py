@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 
-from auth import require_api_key
+from auth import Principal, require_api_key, require_principal
 from bus import bus
 from config import settings
 from schemas import AlignPayload, SyncPayload
@@ -68,7 +68,8 @@ def apply_sync_to_playback(
 
 
 @router.post("/sync")
-def sync_playback(payload: SyncPayload) -> dict[str, Any]:
+def sync_playback(payload: SyncPayload, principal: Principal = Depends(require_principal)) -> dict[str, Any]:
+    payload.source_user = principal.bind(payload.source_user)
     """Relay a sync event (play/pause/seek/speed/skip/segment/tab) to the partner."""
     target = partner_of(payload.source_user)
 

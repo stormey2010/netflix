@@ -81,6 +81,7 @@
     .user-name { font-size: 16px; font-weight: 700; }
     .user-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
     .service-badge { display: inline-flex; margin-top: 5px; padding: 3px 8px; border-radius: 999px; background: rgba(255,255,255,0.06); color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .3px; }
+    .site-pill { display: inline-flex; margin-top: 5px; padding: 3px 8px; border-radius: 999px; background: rgba(45, 213, 115, 0.1); color: var(--green); font-size: 10px; font-weight: 700; letter-spacing: .3px; }
     .state-badge {
       margin-left: auto; padding: 5px 11px; border-radius: 999px;
       font-size: 11px; font-weight: 700; letter-spacing: 0.4px;
@@ -125,6 +126,14 @@
     /* ── Controls bar ───────────────────────── */
     .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     .controls .sep { width: 1px; height: 24px; background: var(--border); margin: 0 4px; }
+    .control-notice {
+      display: none; width: 100%; margin-top: 2px; padding: 8px 10px;
+      border-radius: 8px; background: rgba(245, 179, 66, 0.08);
+      border: 1px solid rgba(245, 179, 66, 0.2); color: var(--amber);
+      font-size: 11px; font-weight: 600;
+    }
+    .control-notice.visible { display: block; }
+    .btn:disabled, .seek-box input:disabled { opacity: 0.42; cursor: not-allowed; }
     .seek-box { display: flex; align-items: center; gap: 8px; }
     .seek-box input {
       width: 90px; height: 36px; padding: 0 12px;
@@ -182,27 +191,30 @@
       </div>
       <div class="topbar-spacer"></div>
       <div class="conn-pill" id="connPill"><span class="dot"></span><span id="connText">No session</span></div>
-      <a class="logout" href="/dashboard/logout">Log out</a>
+      <a class="logout" href="/dashboard/devices">Devices</a> <a class="logout" href="/dashboard/logs">Logs</a> <a class="logout" href="/dashboard/logout">Log out</a>
     </div>
 
     <div class="grid-users" id="userCards"></div>
 
     <div class="section-title">Playback Controls</div>
     <div class="card controls">
-      <button class="btn primary" id="playAll">
+      <button class="btn primary" id="playAll" data-playback-control>
         <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>Play both
       </button>
-      <button class="btn" id="pauseAll">
+      <button class="btn" id="pauseAll" data-playback-control>
         <svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>Pause both
       </button>
-      <button class="btn" id="syncBoth" title="Align both to the person further ahead">
+      <button class="btn" id="syncBoth" data-playback-control title="Align both to the person further ahead">
         <svg viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg>
         Sync both
       </button>
       <div class="sep"></div>
       <div class="seek-box">
         <input id="seekInput" placeholder="mm:ss" spellcheck="false" />
-        <button class="btn" id="seekAll">Seek both</button>
+        <button class="btn" id="seekAll" data-playback-control>Seek both</button>
+      </div>
+      <div class="control-notice" id="controlNotice" role="status">
+        Connect together first to use playback controls.
       </div>
     </div>
 
@@ -229,7 +241,9 @@
     const USERS = ['Parker', 'Emily'];
     const OFFLINE_AFTER_MS = 12000;
     const users = {}; // name -> { telemetry, lastSeen }
+    const sites = {}; // name -> latest passive site/navigation state
     const presence = {}; // name -> { online, lastSeen }
+    let sessionConnection = null;
 
     // ── Helpers ─────────────────────────────────────────
     const $ = (id) => document.getElementById(id);
@@ -274,6 +288,27 @@
     const sendCommand = (command, extra = {}) =>
       api('/command', { method: 'POST', body: JSON.stringify({ command, ...extra }) }).catch(() => {});
 
+    function isSessionConnected() {
+      return !!(sessionConnection && Array.isArray(sessionConnection.users) && sessionConnection.users.length >= 2);
+    }
+
+    function updateControlAvailability() {
+      const enabled = isSessionConnected();
+      document.querySelectorAll('[data-playback-control]').forEach((el) => {
+        el.disabled = !enabled;
+        el.setAttribute('aria-disabled', String(!enabled));
+      });
+      $('seekInput').disabled = !enabled;
+      $('controlNotice').classList.toggle('visible', !enabled);
+    }
+
+    function requireConnected() {
+      if (isSessionConnected()) return true;
+      $('controlNotice').classList.add('visible');
+      logEvent('Playback control unavailable — connect together first');
+      return false;
+    }
+
     function commonService() {
       const services = USERS.map((name) => users[name]?.telemetry?.service).filter(Boolean);
       return services.length === USERS.length && new Set(services).size === 1 ? services[0] : null;
@@ -292,6 +327,7 @@
             <div>
               <div class="user-name">${name}</div>
               <div class="user-sub" id="sub-${name}">Offline</div>
+              <div class="site-pill" id="site-${name}" style="display:none"></div>
               <div class="service-badge" id="service-${name}" style="display:none"></div>
             </div>
             <div class="state-badge" id="badge-${name}">OFFLINE</div>
@@ -311,10 +347,10 @@
             </div>
           </div>
           <div class="user-actions">
-            <button class="btn sm" data-cmd="play" data-user="${name}">
+            <button class="btn sm" data-playback-control data-cmd="play" data-user="${name}">
               <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>Play
             </button>
-            <button class="btn sm" data-cmd="pause" data-user="${name}">
+            <button class="btn sm" data-playback-control data-cmd="pause" data-user="${name}">
               <svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>Pause
             </button>
           </div>
@@ -322,6 +358,7 @@
 
       document.querySelectorAll('[data-cmd]').forEach((btn) => {
         btn.addEventListener('click', () => {
+          if (!requireConnected()) return;
           sendCommand(btn.dataset.cmd, { target_user: btn.dataset.user, service: commandService(btn.dataset.user) || undefined });
           logEvent(`Sent <b>${btn.dataset.cmd}</b> to <b>${btn.dataset.user}</b>`);
         });
@@ -332,7 +369,18 @@
       const u = users[name];
       const badge = $('badge-' + name);
       const p = presence[name];
+      const nav = sites[name];
+      const site = nav?.service_name || nav?.service;
+      const sitePill = $('site-' + name);
+      if (site) {
+        const action = nav.page_type === 'watch' ? 'Watching' : 'On';
+        sitePill.textContent = `${action} ${site}`;
+        sitePill.style.display = 'inline-flex';
+      } else {
+        sitePill.style.display = 'none';
+      }
       if (!p || !p.online) {
+        sitePill.style.display = 'none';
         badge.textContent = 'OFFLINE';
         badge.className = 'state-badge';
         $('sub-' + name).textContent = 'Offline';
@@ -344,7 +392,7 @@
         badge.className = 'state-badge online';
         $('sub-' + name).textContent = 'Online';
         $('service-' + name).style.display = 'none';
-        $('title-' + name).textContent = '—';
+        $('title-' + name).textContent = nav?.title || titleFromUrl(nav?.url) || '—';
         $('cur-' + name).textContent = '--:--';
         $('dur-' + name).textContent = '--:--';
         $('fill-' + name).style.width = '0%';
@@ -386,16 +434,26 @@
 
     function renderAll() { USERS.forEach(renderUser); }
 
+    async function loadSites() {
+      try {
+        const data = await api('/nav/state');
+        Object.entries(data.users || {}).forEach(([name, nav]) => { sites[name] = nav; });
+        renderAll();
+      } catch { /* site pills update when the stream is available */ }
+    }
+
     // ── Connection pill ─────────────────────────────────
     function setConnection(connection) {
+      sessionConnection = connection && connection.users ? connection : null;
       const pill = $('connPill');
-      if (connection && connection.users) {
+      if (isSessionConnected()) {
         pill.classList.add('on');
-        $('connText').textContent = connection.users.join(' + ') + ' connected';
+        $('connText').textContent = sessionConnection.users.join(' + ') + ' connected';
       } else {
         pill.classList.remove('on');
         $('connText').textContent = 'No session';
       }
+      updateControlAvailability();
     }
 
     // ── Activity feed ───────────────────────────────────
@@ -517,16 +575,19 @@
 
     // ── Controls ────────────────────────────────────────
     $('playAll').addEventListener('click', () => {
+      if (!requireConnected()) return;
       const service = commonService();
       if (!service) return logEvent('Play both skipped — users are on different services');
       sendCommand('play', { service }); logEvent('Sent <b>play</b> to both');
     });
     $('pauseAll').addEventListener('click', () => {
+      if (!requireConnected()) return;
       const service = commonService();
       if (!service) return logEvent('Pause both skipped — users are on different services');
       sendCommand('pause', { service }); logEvent('Sent <b>pause</b> to both');
     });
     $('syncBoth').addEventListener('click', async () => {
+      if (!requireConnected()) return;
       const btn = $('syncBoth');
       btn.disabled = true;
       try {
@@ -546,6 +607,7 @@
       }
     });
     $('seekAll').addEventListener('click', () => {
+      if (!requireConnected()) return;
       const s = parseSeek($('seekInput').value);
       if (s === null) return;
       const service = commonService();
@@ -558,10 +620,13 @@
 
     // ── Boot ────────────────────────────────────────────
     buildCards();
+    updateControlAvailability();
     setInterval(renderAll, 1000);
     startStream();
     loadWatchlist();
     loadStats();
+    loadSites();
+    setInterval(loadSites, 3000);
 
     api('/invite/status').then((d) => setConnection(d.connection)).catch(() => {});
     api('/telemetry/all').then((d) => {

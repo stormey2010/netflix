@@ -358,10 +358,7 @@ const ncNotifications = {
   async acceptInvite(from) {
     try {
       this.pendingAccept = true;
-      const data = await ncPost(NC_CONFIG.ENDPOINTS.INVITE_ACCEPT, {
-        from_user: ncUser.current,
-        to_user: from,
-      });
+      const data = await ncPost(NC_CONFIG.ENDPOINTS.INVITE_ACCEPT, {});
       if (data.status === 'connected') this.showConnected(from);
       else this.showNote(data.message || 'Failed to accept invite');
     } catch {
@@ -373,7 +370,7 @@ const ncNotifications = {
 
   async declineInvite(from) {
     try {
-      await ncPost(NC_CONFIG.ENDPOINTS.INVITE_REJECT, { from_user: ncUser.current, to_user: from });
+      await ncPost(NC_CONFIG.ENDPOINTS.INVITE_REJECT, {});
     } catch {}
   },
 

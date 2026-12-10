@@ -75,11 +75,9 @@ const ncShareButton = {
 
     try {
       const response = wasInWatchlist
-        ? await ncPost(NC_CONFIG.ENDPOINTS.WATCHLIST_REMOVE, {
-            netflix_id: netflixId, title, removed_by: ncUser.current,
-          })
+        ? await ncPost(NC_CONFIG.ENDPOINTS.WATCHLIST_REMOVE, { netflix_id: netflixId, title })
         : await ncPost(NC_CONFIG.ENDPOINTS.WATCHLIST_ADD, {
-            netflix_id: netflixId, title, added_by: ncUser.current,
+            netflix_id: netflixId, title,
             image_url: imageUrl, content_type: 'unknown',
           });
 

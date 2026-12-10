@@ -61,57 +61,64 @@
       font-size: 26px;
       font-weight: 700;
       color: #fff;
-      margin: 52px 0 36px;
+      margin: 52px 0 24px;
       letter-spacing: 0.2px;
     }
 
-    .profiles {
-      display: flex;
-      justify-content: center;
-      gap: 32px;
+    .pair-form { max-width: 320px; margin: 0 auto; text-align: left; }
+    .field-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      color: var(--faint);
+      margin-bottom: 8px;
     }
-    .profile {
-      background: transparent;
-      border: none;
-      cursor: pointer;
-      font: inherit;
-      color: var(--muted);
-      transition: color 0.2s;
-    }
-    .profile-avatar {
-      width: 128px;
-      height: 128px;
-      border-radius: 18px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 52px;
-      font-weight: 800;
+    .field-input {
+      width: 100%;
+      height: 46px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.04);
       color: #fff;
-      border: 3px solid transparent;
-      transition: transform 0.2s cubic-bezier(0.34, 1.4, 0.64, 1), border-color 0.2s, box-shadow 0.2s;
+      font: inherit;
+      padding: 0 14px;
     }
-    .profile:nth-child(1) .profile-avatar { background: linear-gradient(135deg, #e50914, #8f0610); }
-    .profile:nth-child(2) .profile-avatar { background: linear-gradient(135deg, #6d5df6, #3d2f9e); }
-    .profile:hover .profile-avatar,
-    .profile:focus-visible .profile-avatar {
-      transform: scale(1.06);
-      border-color: rgba(255, 255, 255, 0.85);
-      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
-    }
-    .profile:hover { color: #fff; }
-    .profile-name {
-      display: block;
+    .field-input:focus { outline: 2px solid rgba(229, 9, 20, 0.45); border-color: transparent; }
+    .pair-btn {
       margin-top: 16px;
-      font-size: 17px;
-      font-weight: 600;
-      letter-spacing: 0.3px;
+      width: 100%;
+      height: 48px;
+      border: none;
+      border-radius: 10px;
+      background: var(--red);
+      color: #fff;
+      font: inherit;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
     }
-    .profile.selected .profile-avatar {
-      border-color: var(--green);
-      box-shadow: 0 0 0 5px rgba(45, 213, 115, 0.18);
+    .pair-btn:disabled { opacity: 0.5; cursor: default; }
+
+    .pair-waiting { display: none; margin-top: 32px; }
+    .pair-waiting.visible { display: block; }
+    .pair-code {
+      font-size: 42px;
+      font-weight: 800;
+      letter-spacing: 6px;
+      color: #fff;
+      font-variant-numeric: tabular-nums;
     }
-    .profile.selected { color: #fff; }
+    .pair-instructions {
+      margin-top: 16px;
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    .pair-instructions a { color: #fff; }
+    .pair-status { margin-top: 12px; font-size: 12px; color: var(--faint); }
+    .pair-error { color: #ff8a90; margin-top: 12px; font-size: 13px; display: none; }
+    .pair-error.visible { display: block; }
 
     .hint { color: var(--faint); font-size: 12.5px; margin-top: 44px; }
 
@@ -148,9 +155,7 @@
       font-size: 13px;
       font-weight: 700;
       cursor: pointer;
-      transition: filter 0.15s, opacity 0.15s;
     }
-    .update-btn:hover:not(:disabled) { filter: brightness(1.1); }
     .update-btn:disabled { opacity: 0.5; cursor: default; }
     .update-toggle {
       display: flex;
@@ -163,7 +168,6 @@
     }
     .update-toggle input { accent-color: var(--red); }
 
-    /* Success screen */
     .success { display: none; animation: fadeIn 0.4s ease; }
     .success.visible { display: block; }
     .stage.done .picker { display: none; }
@@ -176,6 +180,7 @@
       display: flex; align-items: center; justify-content: center;
       font-size: 44px; font-weight: 800; color: #fff;
       box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
+      background: linear-gradient(135deg, #e50914, #8f0610);
     }
     .success-title { font-size: 26px; font-weight: 700; color: #fff; margin-top: 28px; }
     .success-sub { color: var(--muted); font-size: 14px; margin-top: 8px; }
@@ -190,13 +195,14 @@
       font: inherit;
       font-size: 14px;
       font-weight: 700;
-      letter-spacing: 0.4px;
       cursor: pointer;
-      transition: filter 0.15s, transform 0.1s;
     }
-    .success-btn:hover { filter: brightness(1.12); }
-    .success-btn:active { transform: scale(0.98); }
-  </style>
+    .who-row { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px; }
+  .who-btn { padding:18px 0; font-size:17px; font-weight:600; border-radius:12px; border:2px solid rgba(255,255,255,.12); background:rgba(255,255,255,.04); color:#fff; cursor:pointer; }
+  .who-btn.on { border-color:#e50914; background:rgba(229,9,20,.18); }
+  .pair-btn:disabled { opacity:.45; cursor:default; }
+  .alt-link { display:block; margin-top:14px; font-size:13px; color:rgba(255,255,255,.55); }
+</style>
 </head>
 <body>
   <div class="stage" id="stage">
@@ -206,18 +212,46 @@
     <div class="picker">
       <p class="tagline">Watch together, no matter the distance</p>
       <div class="question">Who's watching?</div>
-      <div class="profiles" id="profiles"></div>
-      <p class="hint">You can switch profiles anytime from the extension popup</p>
+
+      <div class="pair-form" id="pwForm">
+        <div class="who-row">
+          <button class="who-btn" type="button" data-user="Parker">Parker</button>
+          <button class="who-btn" type="button" data-user="Emily">Emily</button>
+        </div>
+        <input id="appPassword" class="field-input" type="password" placeholder="Password" autocomplete="current-password" />
+        <button id="pwBtn" class="pair-btn" type="button" disabled>Sign in</button>
+        <div class="pair-error" id="pwError"></div>
+        <a href="#" class="alt-link" id="useCode">Use a pairing code instead</a>
+      </div>
+
+      <div class="pair-form" id="pairForm" style="display:none">
+        <div class="field-label" for="deviceName">Device name</div>
+        <input id="deviceName" class="field-input" type="text" maxlength="60" placeholder="e.g. Parker’s MacBook" autocomplete="off" />
+        <button id="pairBtn" class="pair-btn" type="button">Get code</button>
+        <div class="pair-error" id="pairError"></div>
+      </div>
+
+      <div class="pair-waiting" id="pairWaiting">
+        <div class="pair-code" id="pairCode"></div>
+        <p class="pair-instructions">
+          Approve at
+          <a id="dashboardLink" href="#" target="_blank" rel="noopener">the devices dashboard</a>
+          or from the extension popup on a device that’s already paired.
+        </p>
+        <div class="pair-status" id="pairStatus">Waiting for approval…</div>
+      </div>
+
+      <p class="hint">You only do this once.</p>
 
       <div class="update-panel" id="updateCard">
         <div class="update-panel-label">Updates</div>
         <div class="update-title">Netflix Connect</div>
         <div class="update-meta" id="updateMeta">Version <b id="localVersion">…</b></div>
         <button id="updateBtn" class="update-btn" disabled>Checking…</button>
-          <label class="update-toggle">
-            <input type="checkbox" id="autoUpdateToggle" />
-            Automatically install updates (off by default)
-          </label>
+        <label class="update-toggle">
+          <input type="checkbox" id="autoUpdateToggle" />
+          Automatically install updates (off by default)
+        </label>
       </div>
     </div>
 
@@ -230,6 +264,7 @@
   </div>
 
   <script src="js/config.js"></script>
+  <script src="js/auth.js"></script>
   <script src="js/updater.js"></script>
   <script src="setup.js"></script>
 </body>

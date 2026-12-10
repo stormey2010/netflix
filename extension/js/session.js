@@ -58,7 +58,6 @@ const ncSession = {
     ncSync.setEnabled(false);
     ncShareButton.setEnabled(false);
     ncNavigation.setEnabled(false);
-    ncTelemetry.stop();
     ncDriftChecker.stop();
     ncInjector.teardown();
     ncNotifications.exitConnectedUi();

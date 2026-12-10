@@ -1,6 +1,6 @@
 /**
  * Netflix Connect - User Identity
- * Loads the selected profile from chrome.storage.sync and tracks changes.
+ * User comes from server pairing; content scripts never see the device token.
  */
 
 const ncUser = {
@@ -8,14 +8,14 @@ const ncUser = {
   loaded: false,
 
   get partner() {
-    if (!this.current) return null;
-    const [a, b] = NC_CONFIG.USERS;
-    return this.current === a ? b : a;
+    return ncPartnerOf(this.current);
   },
 
   async load() {
     try {
-      const res = await chrome.storage.sync.get(['user']);
+      const res = await new Promise((resolve) => {
+        chrome.runtime.sendMessage({ type: 'nc.auth.getUser' }, resolve);
+      });
       this.current = res?.user || 'unknown';
     } catch (e) {
       this.current = 'unknown';
@@ -26,13 +26,22 @@ const ncUser = {
   },
 
   setupChangeListener() {
-    chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === 'sync' && changes.user) {
-        this.current = changes.user.newValue || 'unknown';
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg?.type === 'nc.auth.changed' && msg.user) {
+        this.current = msg.user;
         console.log('[Netflix Connect] User changed to:', this.current);
-        // Reconnect the stream so server-side targeting uses the new identity.
         if (typeof ncStream !== 'undefined' && !ncStream.stopped) ncStream.restart();
+      }
+      if (msg?.type === 'nc.auth.revoked') {
+        this.current = 'unknown';
+        if (typeof ncStream !== 'undefined') ncStream.stop();
       }
     });
   },
 };
+
+function ncPartnerOf(user) {
+  if (!user) return null;
+  const [a, b] = NC_CONFIG.USERS;
+  return user === a ? b : user === b ? a : null;
+}

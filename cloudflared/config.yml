@@ -3,5 +3,5 @@ credentials-file: /run/secrets/credentials.json
 
 ingress:
   - hostname: netflix-api.faredrop.xyz
-    service: http://127.0.0.1:8767
+    service: http://netflix-connect:8767
   - service: http_status:404

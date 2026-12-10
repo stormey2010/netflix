@@ -20,6 +20,9 @@ the FastAPI server relays only matching-provider sync events.
 - **Shared watchlist**: save titles for each other from the Netflix detail modal
 - **Dashboard**: live monitor for both users with playback controls, an
   activity feed, watchlist, and stats
+- **Passive visibility**: supported tabs report their current playback details
+  and current site before pairing; dashboard controls stay locked until both
+  users connect
 
 ## Architecture
 

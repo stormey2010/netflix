@@ -10,6 +10,7 @@ const ncNavigation = {
   lastUrl: window.location.href,
   urlCheckCallback: null,
   enabled: false,
+  passive: false,
   historyPatched: false,
   /** Set when we are about to follow a partner navigate event. */
   pendingFollow: false,
@@ -17,14 +18,33 @@ const ncNavigation = {
   setEnabled(on) {
     this.enabled = !!on;
     if (!on) {
-      this.lastReportedUrl = null;
-      this.lastReportedWatchId = null;
+      if (!this.passive) {
+        this.lastReportedUrl = null;
+        this.lastReportedWatchId = null;
+      }
       this.pendingFollow = false;
     }
   },
 
+  /** Report the current supported site without enabling partner navigation. */
+  startPassive() {
+    if (this.passive) return;
+    this.passive = true;
+    this.setupUrlTracking();
+    this.report({ force: true });
+  },
+
+  // Only the tab the user is currently looking at is authoritative. A
+  // background supported-service tab must not overwrite the active service.
+  isActiveTab() {
+    return typeof ncTabActivity !== 'undefined'
+      ? ncTabActivity.isActive()
+      : document.visibilityState === 'visible';
+  },
+
   async report(opts = {}) {
-    if (!this.enabled) return;
+    if (!this.enabled && !this.passive) return;
+    if (!this.isActiveTab()) return;
     if (!ncUser.current || ncUser.current === 'unknown') return;
 
     const currentUrl = window.location.href;
@@ -44,8 +64,10 @@ const ncNavigation = {
     const positionS = video && Number.isFinite(video.currentTime)
       ? Math.round(video.currentTime * 1000) / 1000
       : null;
-    const followed = this.pendingFollow;
+    const followed = this.enabled ? this.pendingFollow : false;
     if (followed) this.pendingFollow = false;
+    // Avoid a race if the user changed tabs while the video was resolving.
+    if (!this.isActiveTab()) return;
 
     try {
       await ncPost(NC_CONFIG.ENDPOINTS.NAV_UPDATE, {
@@ -68,6 +90,7 @@ const ncNavigation = {
 
   handleNavEvent(data) {
     if (!this.enabled) return;
+    if (!this.isActiveTab()) return;
     if (data?.action !== 'navigate' || !data.url) return;
     if (data.service && data.service !== ncProviderKey()) return;
     console.log(`[Netflix Connect] Nav sync: ${data.reason} -> ${data.url}`);
@@ -125,6 +148,7 @@ const ncNavigation = {
   },
 
   setupUrlTracking() {
+    if (this.urlCheckCallback) return;
     this.urlCheckCallback = () => this.checkUrlChange();
     ncTicker.onFastTick(this.urlCheckCallback);
 

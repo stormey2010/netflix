@@ -1,7 +1,10 @@
 .git
 .env
-server/secrets.yml
-server/*.db
+**/secrets.yml
+**/*.db
+extension
 extension.zip
-__pycache__
+homeassistant
+**/__pycache__
 *.pyc
+server/t.py

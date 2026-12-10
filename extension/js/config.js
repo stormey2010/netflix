@@ -4,14 +4,20 @@
  */
 
 const NC_API_BASE = 'https://netflix-api.faredrop.xyz';
-const NC_API_KEY = '30b742d6-19c5-429d-a13d-f9a24e1464e6';
 
 const NC_CONFIG = {
-  API_KEY: NC_API_KEY,
   API_BASE: NC_API_BASE,
   USERS: ['Parker', 'Emily'],
+  DASHBOARD_DEVICES_URL: `${NC_API_BASE}/dashboard/devices`,
 
   ENDPOINTS: {
+    PAIR_START: `${NC_API_BASE}/pair/start`,
+    PAIR_POLL: `${NC_API_BASE}/pair/poll`,
+    PAIR_LOOKUP: `${NC_API_BASE}/pair/lookup`,
+    PAIR_APPROVE: `${NC_API_BASE}/pair/approve`,
+    DEVICES: `${NC_API_BASE}/devices`,
+    DEVICES_ME: `${NC_API_BASE}/devices/me`,
+    EVENTS_TICKET: `${NC_API_BASE}/events/ticket`,
     TELEMETRY: `${NC_API_BASE}/telemetry`,
     EVENTS_STREAM: `${NC_API_BASE}/events/stream`,
     EVENTS_WS: `${NC_API_BASE}/events/ws`,
@@ -32,6 +38,8 @@ const NC_CONFIG = {
     STATS: `${NC_API_BASE}/stats`,
   },
 
+  REALTIME_CHANNELS: 'command,invite,presence,nav',
+
   // Timing
   TELEMETRY_INTERVAL_MS: 2000,
   FAST_TICK_MS: 300,
@@ -39,45 +47,31 @@ const NC_CONFIG = {
   FAST_DEBOUNCE_MS: 100,
   THROTTLE_MS: 300,
   NAV_DELAY_MS: 500,
-  DRIFT_CHECK_INTERVAL_MS: 120000, // prompt when far ahead
-  CATCHUP_CHECK_INTERVAL_MS: 2000, // auto soft catch-up when behind
+  DRIFT_CHECK_INTERVAL_MS: 120000,
+  CATCHUP_CHECK_INTERVAL_MS: 2000,
   DRIFT_THRESHOLD_S: 5,
   SEEK_APPLY_THRESHOLD_S: 0.12,
-  REMOTE_SUPPRESS_MS: 800,     // play/pause/rate echo suppression
+  REMOTE_SUPPRESS_MS: 800,
   REMOTE_SEEK_SUPPRESS_MS: 1500,
 
-  // Soft sync: for small drifts, nudge playback rate instead of hard seeking
-  SOFT_SYNC_MAX_S: 10,         // drifts up to this get rate-nudged, beyond = hard seek
-  SOFT_SYNC_MIN_S: 0.25,       // drifts below this are considered in sync already
-  SOFT_SYNC_DONE_S: 0.1,       // stop nudging once within this of the target
-  SOFT_SYNC_TICK_MS: 250,      // how often to re-evaluate while nudging
-  SOFT_SYNC_CATCHUP_RATE: 1.25,// fixed smooth catch-up speed when behind
-  SOFT_SYNC_TIMEOUT_MS: 60000, // give up nudging after this long
+  SOFT_SYNC_MAX_S: 10,
+  SOFT_SYNC_MIN_S: 0.25,
+  SOFT_SYNC_DONE_S: 0.1,
+  SOFT_SYNC_TICK_MS: 250,
+  SOFT_SYNC_CATCHUP_RATE: 1.25,
+  SOFT_SYNC_TIMEOUT_MS: 60000,
 
-  // Intro / recap segment detection
   SEGMENT_POLL_MS: 400,
 
-  // SSE retry backoff
   INITIAL_RETRY_MS: 500,
   MAX_RETRY_MS: 5000,
   WS_FALLBACK_DELAY_MS: 1200,
   WS_PING_INTERVAL_MS: 10000,
   COMMAND_STALE_MS: 5000,
   EXACT_SYNC_THRESHOLD_S: 0.12,
+  PAIR_POLL_MS: 3000,
 };
 
 function ncForceHttps(url) {
   return url.replace(/^http:\/\//i, 'https://');
-}
-
-// Return a URL with the API key attached as a query parameter
-// (EventSource and some fetches cannot set headers).
-function ncWithApiKey(url) {
-  try {
-    const u = new URL(ncForceHttps(url));
-    if (!u.searchParams.get('api_key')) u.searchParams.set('api_key', NC_CONFIG.API_KEY);
-    return u.toString();
-  } catch {
-    return url;
-  }
 }

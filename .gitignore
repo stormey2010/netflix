@@ -8,3 +8,10 @@ server/netflix_connect.db
 # Python
 __pycache__/
 *.pyc
+
+# Android build outputs
+firetv/**/build/
+firetv/.gradle/
+firetv/local.properties
+*.apk
+DASHBOARD_PASSWORD.txt

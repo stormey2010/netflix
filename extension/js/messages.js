@@ -31,6 +31,32 @@ const ncMessages = {
           }
           break;
 
+        case 'np.getWatchForInvite': {
+          const service = ncProviderKey();
+          const watchId = ncGetWatchId() || ncGetMediaId();
+          const pageUrl = window.location?.href?.split('?')[0] || null;
+          const title = ncProviderTitle();
+          const positionS = video && Number.isFinite(video.currentTime)
+            ? Math.round(video.currentTime * 1000) / 1000
+            : null;
+          const watch = watchId ? {
+            service,
+            watch_id: String(watchId),
+            url: pageUrl,
+            title: title || undefined,
+            position_s: positionS,
+            paused: video ? !!video.paused : undefined,
+          } : null;
+          sendResponse({
+            ok: true,
+            provider: service,
+            providerName: ncProviderName(),
+            hasVideo: !!video,
+            watch,
+          });
+          break;
+        }
+
         case 'np.localPlay':
           if (video) video.play().catch(() => {});
           sendResponse({ ok: true });

@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 
-from auth import require_api_key
+from auth import Principal, require_api_key, require_principal
 from bus import bus
 from schemas import TelemetryPayload
 from state import state, utcnow
@@ -34,8 +34,9 @@ def _service_from_url(url: str) -> str:
 
 
 @router.post("/telemetry")
-def receive_telemetry(payload: TelemetryPayload) -> dict[str, Any]:
-    user = (payload.user or payload.id or "unknown").strip() or "unknown"
+def receive_telemetry(payload: TelemetryPayload, principal: Principal = Depends(require_principal)) -> dict[str, Any]:
+    user = principal.bind(payload.user)
+    payload.user = user
     now = utcnow()
 
     snapshot = payload.model_dump()

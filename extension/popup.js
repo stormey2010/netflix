@@ -1,6 +1,6 @@
 /**
  * Netflix Connect - Popup
- * Session management, shared watchlist, and stats.
+ * Session management, device pairing, shared watchlist, and stats.
  */
 
 let currentUser = null;
@@ -9,29 +9,22 @@ let pollTimer = null;
 let activeTab = 'connect';
 let refreshErrorCount = 0;
 let refreshInFlight = false;
+let pendingTvLookup = null;
 const MAX_REFRESH_ERRORS = 3;
 
 const $ = (id) => document.getElementById(id);
 
-// === Networking (with API key) =============================================
-
 async function apiGet(url) {
-  const res = await fetch(url, { headers: { 'X-API-Key': NC_CONFIG.API_KEY } });
-  if (!res.ok) throw new Error(`Request failed (${res.status})`);
-  return res.json();
+  return ncAuthGetJson(url);
 }
 
 async function apiPost(url, data) {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-API-Key': NC_CONFIG.API_KEY },
-    body: JSON.stringify(data),
-  });
-  if (!res.ok) throw new Error(`Request failed (${res.status})`);
-  return res.json();
+  return ncAuthPostJson(url, data);
 }
 
-// === UI helpers ============================================================
+async function apiDelete(url) {
+  return ncAuthDeleteJson(url);
+}
 
 function setStatus(text, kind = 'ok') {
   const el = $('status');
@@ -58,10 +51,8 @@ function setRetryButton(visible, loading = false) {
 }
 
 function openSetup() {
-  chrome.tabs.create({ url: chrome.runtime.getURL('setup.html') });
+  chrome.tabs.create({ url: ncSetupUrl() });
 }
-
-// === Session state =========================================================
 
 function renderInviteState(data) {
   const invite = data?.invite;
@@ -111,6 +102,11 @@ async function refreshState({ manual = false } = {}) {
     refreshErrorCount = 0;
     setRetryButton(false);
   } catch (e) {
+    if (e.message === 'Unauthorized' || e.message === 'Not paired') {
+      openSetup();
+      window.close();
+      return;
+    }
     setHero('server-error', 'Server unreachable', 'Check that the server is running');
     setRetryButton(true);
     refreshErrorCount += 1;
@@ -133,11 +129,24 @@ async function retryServer() {
   }
 }
 
+async function fetchWatchFromActiveTab() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab?.id) return null;
+    const state = await chrome.tabs.sendMessage(tab.id, { type: 'np.getWatchForInvite' });
+    return state?.watch || null;
+  } catch {
+    return null;
+  }
+}
+
 async function sendInvite() {
   const btn = $('invite');
   try {
     btn.disabled = true;
-    await apiPost(NC_CONFIG.ENDPOINTS.INVITE_SEND, { from_user: currentUser, to_user: otherUser });
+    const watch = await fetchWatchFromActiveTab();
+    const body = watch ? { watch } : {};
+    await apiPost(NC_CONFIG.ENDPOINTS.INVITE_SEND, body);
     await refreshState();
     setStatus('Invite sent', 'ok');
   } catch (e) {
@@ -148,7 +157,7 @@ async function sendInvite() {
 
 async function acceptInvite() {
   try {
-    const data = await apiPost(NC_CONFIG.ENDPOINTS.INVITE_ACCEPT, { from_user: currentUser, to_user: otherUser });
+    const data = await apiPost(NC_CONFIG.ENDPOINTS.INVITE_ACCEPT, {});
     if (data.status !== 'connected') throw new Error(data.message || 'Failed to accept');
     await refreshState();
     setStatus('Connected!', 'ok');
@@ -159,7 +168,7 @@ async function acceptInvite() {
 
 async function declineInvite() {
   try {
-    await apiPost(NC_CONFIG.ENDPOINTS.INVITE_REJECT, { from_user: currentUser, to_user: otherUser });
+    await apiPost(NC_CONFIG.ENDPOINTS.INVITE_REJECT, {});
     await refreshState();
   } catch (e) {
     setStatus(e.message || 'Failed to decline', 'error');
@@ -176,25 +185,112 @@ async function endSession() {
   }
 }
 
-// === Current streaming tab =================================================
-
 async function checkCurrentStreamingTab() {
   try {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     if (!tab?.id) throw new Error('No active tab');
     const state = await chrome.tabs.sendMessage(tab.id, { type: 'np.getState' });
     const supported = !!state?.provider;
-    $('netflixHint').classList.toggle('visible', !supported);
-    $('netflixHint').textContent = supported
-      ? `${state.providerName}${state.hasVideo ? ' player detected in this tab.' : ' tab detected; open a title to sync.'}`
-      : 'Open a supported streaming service in the current tab.';
+    const hint = $('netflixHint');
+    hint.classList.add('visible');
+    hint.classList.toggle('current-tab', supported);
+    hint.textContent = supported
+      ? `Current tab: ${state.providerName}${state.hasVideo ? ' · player detected' : ' · no player detected'}`
+      : 'Current tab: unsupported · open a supported streaming service.';
   } catch {
     $('netflixHint').classList.add('visible');
     $('netflixHint').textContent = 'Open a supported streaming service in the current tab.';
   }
 }
 
-// === Tabs ==================================================================
+function normalizePairCode(raw) {
+  return String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function formatPairCode(raw) {
+  const clean = normalizePairCode(raw);
+  if (clean.length <= 4) return clean;
+  return `${clean.slice(0, 4)}-${clean.slice(4, 8)}`;
+}
+
+async function lookupTvCode() {
+  const input = $('tvCodeInput');
+  const code = formatPairCode(input.value);
+  input.value = code;
+  pendingTvLookup = null;
+  $('tvApproveRow').style.display = 'none';
+  $('tvLookupResult').textContent = '';
+  if (code.replace(/-/g, '').length < 8) return;
+  try {
+    const data = await apiGet(`${NC_CONFIG.ENDPOINTS.PAIR_LOOKUP}?code=${encodeURIComponent(code)}`);
+    pendingTvLookup = code;
+    const kindLabel = data.kind === 'tv' ? 'Fire TV' : data.kind;
+    $('tvLookupResult').textContent =
+      `${kindLabel} “${data.name}” wants to join as ${currentUser}`;
+    $('tvApproveRow').style.display = 'flex';
+  } catch {
+    $('tvLookupResult').textContent = 'Code not found or expired';
+  }
+}
+
+async function approveTvCode() {
+  if (!pendingTvLookup) return;
+  try {
+    await apiPost(NC_CONFIG.ENDPOINTS.PAIR_APPROVE, { code: pendingTvLookup });
+    setStatus('TV approved', 'ok');
+    pendingTvLookup = null;
+    $('tvApproveRow').style.display = 'none';
+    $('tvCodeInput').value = '';
+    $('tvLookupResult').textContent = '';
+    loadDevices();
+  } catch (e) {
+    setStatus(e.message || 'Approve failed', 'error');
+  }
+}
+
+async function loadDevices() {
+  const container = $('devicesContainer');
+  if (!container) return;
+  try {
+    const data = await apiGet(NC_CONFIG.ENDPOINTS.DEVICES);
+    const devices = data.devices || [];
+    if (!devices.length) {
+      container.innerHTML = '<div class="devices-empty">No other devices</div>';
+      return;
+    }
+    container.innerHTML = '';
+    devices.forEach((device) => {
+      const row = document.createElement('div');
+      row.className = 'device-row';
+      const label = document.createElement('div');
+      label.className = 'device-label';
+      const kind = device.kind === 'tv' ? 'Fire TV' : device.kind;
+      label.textContent = `${kind} · ${device.name}${device.current ? ' (this device)' : ''}`;
+      row.append(label);
+      if (!device.current) {
+        const revoke = document.createElement('button');
+        revoke.className = 'device-revoke';
+        revoke.type = 'button';
+        revoke.textContent = 'Revoke';
+        revoke.addEventListener('click', () => revokeDevice(device.id, device.name));
+        row.append(revoke);
+      }
+      container.appendChild(row);
+    });
+  } catch {
+    container.innerHTML = '<div class="devices-empty">Could not load devices</div>';
+  }
+}
+
+async function revokeDevice(id, name) {
+  try {
+    await apiDelete(`${NC_CONFIG.ENDPOINTS.DEVICES}/${encodeURIComponent(id)}`);
+    setStatus(`Revoked ${name}`, 'ok');
+    loadDevices();
+  } catch (e) {
+    setStatus(e.message || 'Revoke failed', 'error');
+  }
+}
 
 function setupTabs() {
   document.querySelectorAll('.tab-btn').forEach((btn) => {
@@ -206,12 +302,13 @@ function setupTabs() {
       activeTab = btn.dataset.tab;
       if (activeTab === 'watchlist') loadWatchlist();
       else if (activeTab === 'stats') loadStats();
-      else refreshState();
+      else {
+        refreshState();
+        loadDevices();
+      }
     });
   });
 }
-
-// === Watchlist =============================================================
 
 function watchlistEmptyState(text, sub) {
   return `<div class="empty-state">
@@ -280,7 +377,6 @@ async function removeFromWatchlist(netflixId, title) {
     await apiPost(NC_CONFIG.ENDPOINTS.WATCHLIST_REMOVE, {
       netflix_id: netflixId,
       title,
-      removed_by: currentUser,
     });
     setStatus(`Removed "${title}"`, 'ok');
     loadWatchlist();
@@ -288,8 +384,6 @@ async function removeFromWatchlist(netflixId, title) {
     setStatus('Failed to remove', 'error');
   }
 }
-
-// === Stats =================================================================
 
 async function loadStats() {
   const set = (id, val) => { $(id).textContent = val; };
@@ -308,36 +402,38 @@ async function loadStats() {
   }
 }
 
-// === Init ==================================================================
-
 async function init() {
-  const stored = await chrome.storage.sync.get(['user']);
-  currentUser = stored.user || null;
+  const { token, user } = await ncAuthRead();
+  currentUser = user || null;
 
-  if (!currentUser) {
+  if (!token || !currentUser) {
     openSetup();
     window.close();
     return;
   }
 
-  const [a, b] = NC_CONFIG.USERS;
-  otherUser = currentUser === a ? b : a;
+  otherUser = ncPartnerOf(currentUser);
 
   $('avatar').textContent = currentUser[0];
   $('userName').textContent = currentUser;
-  $('hintText').textContent = `Watching with ${otherUser}`;
+  $('hintText').textContent = otherUser ? `Watching with ${otherUser}` : 'Watch together';
 
   setupTabs();
   $('settingsBtn').addEventListener('click', openSetup);
+  $('settingsBtn').title = 'Device settings';
   $('serverRetry').addEventListener('click', retryServer);
   $('invite').addEventListener('click', sendInvite);
   $('accept').addEventListener('click', acceptInvite);
   $('decline').addEventListener('click', declineInvite);
   $('disconnect').addEventListener('click', endSession);
-  $('inviteLabel').textContent = `Invite ${otherUser}`;
+  if (otherUser) $('inviteLabel').textContent = `Invite ${otherUser}`;
+
+  $('tvCodeInput')?.addEventListener('input', () => lookupTvCode());
+  $('tvApproveBtn')?.addEventListener('click', () => approveTvCode());
 
   checkCurrentStreamingTab();
   await refreshState();
+  loadDevices();
   pollTimer = setInterval(refreshState, 4000);
 }
 

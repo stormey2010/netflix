@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query
 
 import database as db
-from auth import require_api_key
+from auth import Principal, require_api_key, require_principal
 from bus import bus
 from schemas import (
     SessionPayload,
@@ -36,7 +36,8 @@ def get_watchlist(limit: int = Query(50, ge=1, le=100)) -> dict[str, Any]:
 
 
 @router.post("/watchlist/add")
-def add_to_watchlist(payload: WatchlistAddPayload) -> dict[str, Any]:
+def add_to_watchlist(payload: WatchlistAddPayload, principal: Principal = Depends(require_principal)) -> dict[str, Any]:
+    payload.added_by = principal.bind(payload.added_by)
     result = db.add_to_watchlist(
         netflix_id=payload.netflix_id,
         title=payload.title,
@@ -51,7 +52,9 @@ def add_to_watchlist(payload: WatchlistAddPayload) -> dict[str, Any]:
 
 
 @router.post("/watchlist/remove")
-def remove_from_watchlist(payload: WatchlistRemovePayload) -> dict[str, Any]:
+def remove_from_watchlist(payload: WatchlistRemovePayload, principal: Principal = Depends(require_principal)) -> dict[str, Any]:
+    if principal.user:
+        payload.removed_by = principal.user
     result = db.remove_from_watchlist(payload.netflix_id)
     if result["status"] == "removed" and payload.title:
         _notify_watchlist(
@@ -101,7 +104,8 @@ def end_session(payload: SessionPayload) -> dict[str, Any]:
 
 
 @router.post("/session/join")
-def join_session(payload: SessionPayload) -> dict[str, Any]:
+def join_session(payload: SessionPayload, principal: Principal = Depends(require_principal)) -> dict[str, Any]:
+    payload.user = principal.bind(payload.user)
     if not payload.user:
         return {"status": "error", "message": "user required"}
     return db.join_session(payload.session_id, payload.user)

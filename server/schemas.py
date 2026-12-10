@@ -1,7 +1,13 @@
 """Pydantic models for the Netflix Connect API."""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel as _PydanticBase, ConfigDict, Field
 from typing import Any
+
+
+class BaseModel(_PydanticBase):
+    """All API models: cap every string so a client can't send megabyte payloads."""
+
+    model_config = ConfigDict(str_max_length=4096)
 
 
 class TelemetryPayload(BaseModel):
@@ -51,7 +57,7 @@ class SyncPayload(BaseModel):
         description="sync_play, sync_pause, sync_seek, sync_speed, sync_skip, sync_segment, sync_segment_clear, sync_tab_away, sync_tab_back",
     )
     seconds: float = Field(..., description="Playback position in seconds")
-    source_user: str = Field(..., description="User who initiated the sync")
+    source_user: str | None = Field(None, description="Set by the server from the device token")
     playback_rate: float | None = Field(None, description="Rate for sync_speed")
     skip_type: str | None = Field(None, description="intro, recap, or credits")
     segment: str | None = Field(None, description="intro or recap for sync_segment")
@@ -71,9 +77,21 @@ class AlignPayload(BaseModel):
     service: str | None = Field(None, description="Provider to align")
 
 
+class WatchTarget(BaseModel):
+    """What the invite opens: enough for a TV to deep-link the same video."""
+
+    service: str = Field(..., max_length=32, description="netflix, hulu, peacock, disney, max, prime, youtube")
+    watch_id: str | None = Field(None, max_length=128, description="Provider video/episode id")
+    url: str | None = Field(None, max_length=2048, description="Web URL of the video")
+    title: str | None = Field(None, max_length=300)
+    position_s: float | None = Field(None, ge=0)
+    paused: bool | None = None
+
+
 class InvitePayload(BaseModel):
-    from_user: str = Field(..., description="Sender")
-    to_user: str = Field(..., description="Recipient")
+    from_user: str | None = Field(None, description="Sender (set by the server from the device token)")
+    to_user: str | None = Field(None, description="Recipient (defaults to the partner)")
+    watch: WatchTarget | None = Field(None, description="Video to open; defaults to the sender's current video")
 
 
 class InviteResponse(BaseModel):
@@ -84,7 +102,7 @@ class InviteResponse(BaseModel):
 
 
 class NavUpdatePayload(BaseModel):
-    user: str = Field(..., description="User identifier")
+    user: str | None = Field(None, description="Set by the server from the device token")
     url: str = Field(..., description="Current page URL")
     page_type: str = Field(..., description="watch, browse, search, or other")
     watch_id: str | None = Field(None, description="Video ID if on a watch page")
@@ -103,7 +121,7 @@ class NavUpdatePayload(BaseModel):
 class WatchlistAddPayload(BaseModel):
     netflix_id: str
     title: str
-    added_by: str
+    added_by: str | None = None
     image_url: str | None = None
     content_type: str = "unknown"
     notes: str | None = None

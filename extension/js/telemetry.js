@@ -9,7 +9,11 @@ const ncTelemetry = {
   tickCallback: null,
 
   async push(extra = {}) {
-    if (typeof ncSession !== 'undefined' && !ncSession.isActive()) return;
+    // Hidden supported-service tabs must not replace the active tab's
+    // playback state on the dashboard or drive sync decisions.
+    if (typeof ncTabActivity !== 'undefined'
+      ? !ncTabActivity.isActive()
+      : document.visibilityState !== 'visible') return;
     const video = ncGetVideo();
     if (!video) return;
 
