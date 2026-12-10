@@ -86,6 +86,21 @@ object TvOverlay {
     }
 
     /** by = null means this TV paused. */
+    /** Full-screen message with one dismiss button (uses the PAUSED slot so leaving Netflix clears it). */
+    fun showNotice(head: String, sub: String, button: String) = main.post {
+        val c = ctx ?: return@post
+        if (!Settings.canDrawOverlays(c) || mode == Mode.WAITING) return@post
+        removeNow(animated = false)
+        val content = column(c)
+        content.addView(kicker(c, "PAUSED"))
+        content.addView(headline(c, head))
+        content.addView(text(c, sub, 22f, Color.parseColor("#C8FFFFFF")).apply { setPadding(0, dp(c, 10), 0, dp(c, 40)) })
+        val ok = pillButton(c, button, primary = true) { hide() }
+        content.addView(ok, LinearLayout.LayoutParams(-2, dp(c, 60)))
+        attach(c, content, focusable = true, Mode.PAUSED)
+        ok.requestFocus()
+    }
+
     fun showPaused(by: String?, title: String?, positionMs: Long?, onResume: () -> Unit) = main.post {
         val c = ctx ?: return@post
         if (!Settings.canDrawOverlays(c) || mode == Mode.WAITING) return@post

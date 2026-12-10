@@ -149,9 +149,9 @@ const ncLobby = {
 
   /** Leaving a title resets so the next one gets a lobby. */
   reset() {
-    if (this.open) this.cancel();
-    // Left the title: tell the TV to drop any pause screen too.
-    else if (this.mediaId) this._send('lobby_cancel', 0);
+    // Left the title (back to browse): the TV pauses and shows "Parker went back to browse".
+    if (this.mediaId) this._send('host_left', ncGetVideo()?.currentTime || 0);
+    if (this.open) this._close();
     this.mediaId = null;
   },
 

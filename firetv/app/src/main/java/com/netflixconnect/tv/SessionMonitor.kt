@@ -260,6 +260,7 @@ object SessionMonitor {
         if (!Prefs.syncEnabled) return
         var cmd = event.optString("command")
         if (cmd.startsWith("lobby_")) { onLobbyMessage(event); return }
+        if (cmd == "host_left") { onHostLeft(event.optString("source_user").ifBlank { partnerName() }); return }
         when (cmd) {
             "tick" -> return
             "sync_pause" -> cmd = "pause"
@@ -445,6 +446,20 @@ object SessionMonitor {
         if (pkg == NetflixLauncher.NETFLIX) return
         if (lobbyActive) { AppLog.i(TAG, "Left Netflix ($pkg) -> closing lobby"); closeLobbyFromTv() }
         if (TvOverlay.mode == TvOverlay.Mode.PAUSED) TvOverlay.hide()
+    }
+
+    /** Host went back to browsing: pause here and say so. */
+    private fun onHostLeft(by: String) {
+        AppLog.i(TAG, "Host left the title")
+        if (lobbyActive) exitLobby()
+        val c = controller
+        if (c?.packageName == NetflixLauncher.NETFLIX && c.playbackState?.state == PlaybackState.STATE_PLAYING) {
+            suppressEcho(2000)
+            commandPause("host_left")
+        }
+        val fg = fgPkg
+        if (fg != null && fg != NetflixLauncher.NETFLIX) return
+        TvOverlay.showNotice("$by went back to browse", "Paused until they pick something to watch", "OK")
     }
 
     /** Only show the pause screen while Netflix is actually on screen. */
