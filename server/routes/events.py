@@ -178,6 +178,8 @@ async def event_socket(websocket: WebSocket, channels: str = ""):
                 service=event.get("service"),
                 media_id=event.get("media_id"),
             )
+            if not state.is_connected:
+                continue  # not watching together: nothing goes to the partner
             if command != "tick":  # position heartbeats are too chatty to log
                 print(f"[SYNC/WS] {user} -> {partner_of(user)}: {command} @ {float(seconds):.1f}s")
             bus.publish("command", event, target_user=partner_of(user))

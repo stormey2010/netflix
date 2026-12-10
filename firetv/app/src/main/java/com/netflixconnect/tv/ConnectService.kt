@@ -43,6 +43,12 @@ class ConnectService : Service() {
                 AppLog.i("ws", "Connected")
                 updateNotification("Connected")
                 refreshDeviceInfo()
+                Thread {
+                    val on = try {
+                        Prefs.token?.let { ApiClient.inviteStatus(it).optString("status") == "connected" }
+                    } catch (e: Exception) { null }
+                    if (on != null) main.post { SessionMonitor.setSession(on) }
+                }.start()
             }
 
             override fun onAuthFailed() {
@@ -72,7 +78,11 @@ class ConnectService : Service() {
                 when (obj.optString("channel")) {
                     "command" -> SessionMonitor.applyRemoteCommand(obj)
                     "nav" -> SessionMonitor.followNav(obj)
-                    "invite" -> if (obj.optString("event") == "invite_received") handleInviteReceived(obj)
+                    "invite" -> when (obj.optString("event")) {
+                        "invite_received" -> handleInviteReceived(obj)
+                        "connected" -> SessionMonitor.setSession(true)
+                        "disconnected" -> SessionMonitor.setSession(false)
+                    }
                 }
             }
 
@@ -107,7 +117,8 @@ class ConnectService : Service() {
         Thread {
             try {
                 val token = Prefs.token ?: return@Thread
-                ApiClient.inviteAccept(token)
+                val res = ApiClient.inviteAccept(token)
+                if (res.optString("status") == "connected") main.post { SessionMonitor.setSession(true) }
                 val watch = payload.optJSONObject("watch")
                 val id = watch?.optString("watch_id")?.ifBlank { null } ?: watch?.optString("media_id")?.ifBlank { null }
                 if (watch != null && watch.optString("service", "netflix") == "netflix" && id != null) {

@@ -55,6 +55,8 @@ object ApiClient {
         return post("/invite/accept", "{}", token)
     }
 
+    fun inviteStatus(token: String): JSONObject = get("/invite/status", token)
+
     fun inviteReject(token: String): JSONObject {
         return post("/invite/reject", "{}", token)
     }

@@ -331,6 +331,7 @@ object SessionMonitor {
 
     fun enterLobby(mediaId: String, title: String?, host: String?) {
         val ctx = appCtx ?: return
+        if (!sessionOn) return
         if (!title.isNullOrBlank()) currentTitle = title
         val hostName = host?.takeIf { it.isNotBlank() } ?: partnerName()
         if (lobbyActive && lobbyMedia == mediaId) {
@@ -448,8 +449,23 @@ object SessionMonitor {
         if (TvOverlay.mode == TvOverlay.Mode.PAUSED) TvOverlay.hide()
     }
 
+    /** True only while we're connected to the partner (invite accepted, not disconnected). */
+    @Volatile var sessionOn = false
+        private set
+
+    fun setSession(on: Boolean) {
+        if (sessionOn == on) return
+        sessionOn = on
+        AppLog.i(TAG, "Session ${if (on) "connected" else "disconnected"}")
+        if (!on) {
+            if (lobbyActive) exitLobby()
+            TvOverlay.hide()
+        }
+    }
+
     /** Host went back to browsing: pause here and say so. */
     private fun onHostLeft(by: String) {
+        if (!sessionOn) return
         AppLog.i(TAG, "Host left the title")
         if (lobbyActive) exitLobby()
         val c = controller
@@ -464,6 +480,7 @@ object SessionMonitor {
 
     /** Only show the pause screen while Netflix is actually on screen. */
     private fun showPausedIfWatching(by: String?, title: String?, pos: Long?, onResume: () -> Unit) {
+        if (!sessionOn) return
         val fg = fgPkg
         if (fg != null && fg != NetflixLauncher.NETFLIX) return
         if (controller?.packageName != NetflixLauncher.NETFLIX || launchedWatchId == null) return
