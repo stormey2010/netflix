@@ -70,6 +70,7 @@ class ConnectService : Service() {
             override fun onEvent(obj: JSONObject) {
                 when (obj.optString("channel")) {
                     "command" -> SessionMonitor.applyRemoteCommand(obj)
+                    "nav" -> SessionMonitor.followNav(obj)
                     "invite" -> if (obj.optString("event") == "invite_received") handleInviteReceived(obj)
                 }
             }

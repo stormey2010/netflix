@@ -56,7 +56,7 @@ class EventSocket(private val callbacks: Callbacks) {
                     val auth = JSONObject()
                         .put("type", "auth")
                         .put("token", token)
-                        .put("channels", "command,invite,presence")
+                        .put("channels", "command,invite,presence,nav")
                     w.send(auth.toString())
                 }
             }

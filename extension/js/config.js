@@ -54,6 +54,14 @@ const NC_CONFIG = {
   REMOTE_SUPPRESS_MS: 800,
   REMOTE_SEEK_SUPPRESS_MS: 1500,
 
+  // Chrome follows the TV's clock (TV can't change speed; Chrome can).
+  FOLLOW_DEADBAND_S: 0.12,    // closer than this = in sync, play at 1x
+  FOLLOW_HARD_S: 2.5,         // further than this = jump instead of nudging
+  FOLLOW_GAIN: 0.12,          // rate change per second of drift
+  FOLLOW_MAX_NUDGE: 0.10,     // never faster/slower than ±10%
+  FOLLOW_SEEK_LEAD_S: 0.35,   // Netflix seek latency compensation
+  FOLLOW_SEEK_COOLDOWN_MS: 4000,
+  FOLLOW_LOCAL_GRACE_MS: 2500, // ignore TV state right after a local action
   SOFT_SYNC_MAX_S: 10,
   SOFT_SYNC_MIN_S: 0.25,
   SOFT_SYNC_DONE_S: 0.1,

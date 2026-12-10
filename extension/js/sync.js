@@ -100,18 +100,27 @@ const ncSync = {
     const seconds = Math.round(video.currentTime * 1000) / 1000;
     const watchId = ncGetWatchId();
     console.log(`[Netflix Connect] ${command} -> ${ncUser.partner || 'partner'} @ ${seconds}s`, watchId || '');
+    ncFollower.noteLocalAction();
     // Include page so the server can pull the partner onto this video if needed.
     if (typeof ncNavigation !== 'undefined') ncNavigation.report({ force: true });
-    ncPost(NC_CONFIG.ENDPOINTS.COMMAND, {
+    const payload = {
       command,
-      source_user: ncUser.current,
-      target_user: ncUser.partner || undefined,
       seconds,
+      paused,
       url: window.location.href,
       watch_id: watchId || undefined,
       service: ncProviderKey() || undefined,
       media_id: ncGetMediaId() || undefined,
-    }).catch(() => {});
+      client_sent_ms: Date.now(),
+      event_id: crypto.randomUUID?.(),
+    };
+    (async () => {
+      // WebSocket is the fast path (~50 ms); HTTP only if it's down.
+      const viaWs = typeof ncStream.sendSync === 'function' ? await ncStream.sendSync(payload) : false;
+      if (!viaWs) {
+        ncPost(NC_CONFIG.ENDPOINTS.COMMAND, { ...payload, target_user: ncUser.partner || undefined }).catch(() => {});
+      }
+    })();
   },
 
   async send(command, seconds, extra = {}) {
@@ -145,6 +154,7 @@ const ncSync = {
       return;
     }
     this.lastOutbound = { command, seconds: payload.seconds, at: now };
+    ncFollower.noteLocalAction();
     console.log(`[Netflix Connect] Sync out: ${command} @ ${payload.seconds}s`, extra);
 
     const envelope = typeof ncStream.wrapSync === 'function'
@@ -523,7 +533,24 @@ const ncSync = {
 
   handleCommand(data) {
     if (!this.sessionEnabled) return;
+    // TV position heartbeat -> fine alignment (Chrome follows the TV clock).
+    if (data.command === 'tick') {
+      if (data.source_user !== ncUser.current && ncProviderKey() === (data.service || ncProviderKey())) ncFollower.onTick(data);
+      return;
+    }
     if (!this.acceptCommand(data)) return;
+    // From the TV: play/pause carry an imprecise position, so just play/pause
+    // and let the ticks align us; a TV seek is a real jump.
+    if (data.source_kind === 'tv') {
+      const c = data.command;
+      if (c === 'play' || c === 'sync_play') { ncPlayer.remotePlay(null); ncNotifications.showNote(`${data.source_user} played`, 1200); return; }
+      if (c === 'pause' || c === 'sync_pause') { ncPlayer.remotePause(null); ncNotifications.showNote(`${data.source_user} paused`, 1200); return; }
+      if (c === 'seek' && Number.isFinite(data.seconds)) {
+        ncFollower.lastSeekAt = Date.now();
+        ncPlayer.remoteSeek(this.compensatedSeconds(data, data.paused === false), { force: true });
+        return;
+      }
+    }
     const partner = data.source_user || 'Partner';
     const soft = data.soft !== false; // prefer soft unless explicitly false
 

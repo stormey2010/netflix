@@ -318,3 +318,91 @@ const ncPlayer = {
     return true;
   },
 };
+
+
+/**
+ * Follow the TV. The Fire TV app sends a `tick` with its playback position
+ * about once a second. The TV can't change speed, so Chrome does the fine
+ * alignment: small drift -> nudge playbackRate (±10%), big drift -> jump.
+ */
+const ncFollower = {
+  lastTickAt: 0,
+  lastLocalAt: 0,
+  lastSeekAt: 0,
+  mismatch: 0,
+  _watchdog: null,
+
+  noteLocalAction() {
+    this.lastLocalAt = Date.now();
+    this.mismatch = 0;
+  },
+
+  active() {
+    return Date.now() - this.lastTickAt < 4000;
+  },
+
+  _setRate(v, rate) {
+    rate = Math.round(rate * 100) / 100;
+    if (Math.abs(v.playbackRate - rate) < 0.005) return;
+    ncPlayer._mark('rate');
+    ncSetPlaybackRate(v, rate);
+  },
+
+  onTick(data) {
+    const v = ncGetVideo();
+    if (!v || !Number.isFinite(data.seconds)) return;
+    if (data.media_id && ncGetMediaId() && data.media_id !== ncGetMediaId()) return;
+    this.lastTickAt = Date.now();
+    this._armWatchdog();
+    ncPlayer.cancelSoftSync({ restoreRate: false });
+
+    const C = NC_CONFIG;
+    const sinceLocal = Date.now() - this.lastLocalAt;
+    const tvPaused = data.paused === true;
+
+    // Heal play/pause if a command was lost (needs 2 ticks in a row, and never
+    // right after the user just pressed something here).
+    if (tvPaused !== v.paused && sinceLocal > C.FOLLOW_LOCAL_GRACE_MS && !ncPlayer.wasRemote('play') && !ncPlayer.wasRemote('pause')) {
+      if (++this.mismatch >= 2) {
+        this.mismatch = 0;
+        if (tvPaused) ncPlayer.remotePause(null); else ncPlayer.remotePlay(null);
+      }
+    } else {
+      this.mismatch = 0;
+    }
+
+    if (tvPaused || v.paused || v.seeking || v.readyState < 2) {
+      this._setRate(v, 1);
+      return;
+    }
+    if (sinceLocal < C.FOLLOW_LOCAL_GRACE_MS) return; // user just seeked here; TV is catching up
+
+    const ageS = ncStream.estimatedEventAgeMs(data) / 1000;
+    const target = data.seconds + Math.min(ageS, 2);
+    const drift = v.currentTime - target; // + = Chrome ahead of TV
+
+    if (Math.abs(drift) > C.FOLLOW_HARD_S) {
+      if (Date.now() - this.lastSeekAt < C.FOLLOW_SEEK_COOLDOWN_MS) return;
+      this.lastSeekAt = Date.now();
+      this._setRate(v, 1);
+      ncPlayer._hardSeek(target + C.FOLLOW_SEEK_LEAD_S);
+      console.log(`[Netflix Connect] Follow: jumped ${drift.toFixed(2)}s to match TV`);
+      return;
+    }
+    if (Math.abs(drift) <= C.FOLLOW_DEADBAND_S) {
+      this._setRate(v, 1);
+      return;
+    }
+    const nudge = Math.max(-C.FOLLOW_MAX_NUDGE, Math.min(C.FOLLOW_MAX_NUDGE, -drift * C.FOLLOW_GAIN * 4));
+    this._setRate(v, 1 + nudge);
+  },
+
+  /** If the TV stops reporting, go back to normal speed. */
+  _armWatchdog() {
+    clearTimeout(this._watchdog);
+    this._watchdog = setTimeout(() => {
+      const v = ncGetVideo();
+      if (v) this._setRate(v, 1);
+    }, 4000);
+  },
+};

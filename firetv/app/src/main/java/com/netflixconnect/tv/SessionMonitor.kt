@@ -57,12 +57,15 @@ object SessionMonitor {
             m.addOnActiveSessionsChangedListener(sessionsListener, comp, main)
             pick(m.getActiveSessions(comp))
             started = true
+            main.removeCallbacks(tickLoop)
+            main.postDelayed(tickLoop, 1000)
         } catch (e: SecurityException) {
             AppLog.w(TAG, "Media sessions denied: ${e.message}")
         }
     }
 
     fun stop() {
+        main.removeCallbacks(tickLoop)
         msm?.removeOnActiveSessionsChangedListener(sessionsListener)
         attach(null)
         started = false
@@ -198,8 +201,11 @@ object SessionMonitor {
         if (!Prefs.syncEnabled) return
         var cmd = event.optString("command")
         when (cmd) {
+            "tick" -> return
             "sync_pause" -> cmd = "pause"
             "sync_play" -> cmd = "play"
+            "sync_seek", "sync_skip" -> cmd = "seek"
+            "align", "sync_align" -> return // Chrome follows the TV, not the other way round
         }
         val seconds = event.optDouble("seconds", Double.NaN)
         // Partner is playing a different title (or Netflix isn't on it yet): open it on the TV.
@@ -218,17 +224,66 @@ object SessionMonitor {
         val toleranceMs = (Prefs.driftToleranceS * 1000).toLong()
         val source = "remote"
         suppressEcho()
+        // Chrome does the fine alignment (it can change speed; the TV can't).
+        // The TV only jumps when the gap is big, e.g. Chrome resumed somewhere else.
+        val bigGapMs = maxOf((Prefs.driftToleranceS * 1000).toLong(), 10_000L)
         when (cmd) {
-            "pause" -> {
-                if (!seconds.isNaN()) alignIfDrift(seconds, toleranceMs, source)
-                commandPause(source)
-            }
+            "pause" -> commandPause(source)
             "play" -> {
-                if (!seconds.isNaN()) alignIfDrift(seconds, toleranceMs, source)
+                if (!seconds.isNaN()) alignIfDrift(seconds, bigGapMs, source)
                 commandPlay(source)
             }
-            "seek" -> if (!seconds.isNaN()) alignIfDrift(seconds, toleranceMs, source, forceSeek = true)
+            "seek" -> if (!seconds.isNaN()) {
+                suppressEcho(2500)
+                // Netflix on Fire TV lands ~0-4.6 s early; aim a bit ahead.
+                commandSeekMs((seconds * 1000).toLong() + SEEK_LEAD_MS, source)
+            }
         }
+    }
+
+    private const val SEEK_LEAD_MS = 2000L
+
+    /** Chrome opened a title: open the same one here. */
+    fun followNav(event: JSONObject) {
+        if (!Prefs.syncEnabled || event.optString("action") != "navigate") return
+        val mediaId = event.optString("media_id")
+        if (event.optString("service") != "netflix" || mediaId.isBlank() || mediaId == launchedWatchId) return
+        val ctx = appCtx ?: return
+        AppLog.i(TAG, "Following partner to netflix:$mediaId")
+        val watch = JSONObject().put("service", "netflix").put("watch_id", mediaId)
+        val secs = event.optDouble("seconds", Double.NaN)
+        if (!secs.isNaN() && secs > 5) watch.put("position_s", secs)
+        NetflixLauncher.launchWatch(ctx, watch)
+    }
+
+    // ---- position heartbeat: lets Chrome match the TV's clock precisely ----
+    private val tickLoop = object : Runnable {
+        override fun run() {
+            main.postDelayed(this, 1000)
+            sendTick()
+        }
+    }
+
+    private fun sendTick() {
+        if (!Prefs.syncEnabled) return
+        val c = controller ?: return
+        if (c.packageName != NetflixLauncher.NETFLIX) return
+        val id = launchedWatchId ?: return
+        val s = c.playbackState ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (now < suppressUntil || now - launchAt < 6_000) return
+        if (!isRealPlayback(s)) return
+        if (s.state != PlaybackState.STATE_PLAYING && s.state != PlaybackState.STATE_PAUSED) return
+        val pos = estimatedPosition() ?: return
+        onLocalSync?.invoke(
+            JSONObject()
+                .put("type", "sync")
+                .put("command", "tick")
+                .put("seconds", pos / 1000.0)
+                .put("paused", s.state != PlaybackState.STATE_PLAYING)
+                .put("service", "netflix")
+                .put("media_id", id)
+        )
     }
 
     private fun alignIfDrift(seconds: Double, toleranceMs: Long, source: String, forceSeek: Boolean = false) {
